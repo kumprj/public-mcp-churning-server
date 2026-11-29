@@ -280,7 +280,8 @@ account.
 
 Each Cognito user gets an opaque owner key (`oauth-<hex>`) in `public_mcp_auth.users`; email
 is stored for support only. To give an existing secret-link user their saved cards after
-they sign in, set that row's `owner` to their secret-link key. Chat apps may register only
+they sign in, run `scripts/link-portfolio.ps1` on the server (it sets that row's `owner` to
+their secret-link key after safety checks). Chat apps may register only
 the redirect URIs in `OAUTH_REDIRECT_URIS` (default: Claude and ChatGPT) or loopback
 addresses. The database role also needs CREATE on the database for the migration (or run
 it as an owner role), then SELECT, INSERT, UPDATE, and DELETE on `public_mcp_auth` tables.
