@@ -121,6 +121,7 @@ benefits you use aren't saved, so mention them when asked.
 | What are people saying about Fluz and Taekus debit loops? | How loops work, risks, and the newest manufactured-spending reports. |
 | What gets people shut down by Amex? | Do's and don'ts plus recent community reports, with dates. |
 | What are people reporting about Amex retention offers? | Recent Reddit and blog data points, with links and dates. |
+| Subscribe me to the daily churning digest email. | Emails daily Reddit, blog, and Amex NLL updates to your signed-in email, personalized with 5/24 status, anniversaries, and blog highlights if you save cards. |
 
 Answers cite dated sources. Offers and rules change, so confirm with the issuer before
 applying. If the assistant's data looks out of date, say so and it will check the web
@@ -175,6 +176,8 @@ When the credentials page asks, enter only the secret part of the URL.
 | `get_point_balances` | Reads this connection's points totals and their dates. |
 | `set_point_balance` | Replaces one program's total; rejected if a newer-dated balance exists. |
 | `list_point_programs` | Lists supported program codes. |
+| `get_digest_subscription` | Checks whether this signed-in account is subscribed to daily digest emails. |
+| `set_digest_subscription` | Opts this signed-in account in or out of daily digest emails. |
 | `lookup_card_details` | Standard details, annual fees and fee history, business status, and 5/24 reporting for ~95 cards. |
 | `search_card_offers`, `get_offer_history` | Tracked sign-up offers, historic highs, and recorded offer changes. |
 | `evaluate_point_valuation`, `estimate_award_redemption_value`, `get_award_booking_window` | Transfer-partner values by airline and hotel, redemption value, and when awards open. |
@@ -332,9 +335,32 @@ Admin scripts (run from the repo root on the server, Git Bash works):
 | --- | --- |
 | `bash scripts/create-db-role.sh [--rotate]` | Creates a `public_mcp` role: read-only on backend tables except personal ones (transactions, inquiries, imports, digests, pipeline jobs), insert/update on `cards` and `point_balances`, owner of `public_mcp_auth`, 15s statement timeout, 20 connections. Verifies it, then points `.env` at it. Re-run after backend migrations add research tables. |
 | `bash scripts/user-access.sh list` | Signed-in accounts and their status. |
+| `bash scripts/user-access.sh digest on/off <email>` | Enables or disables daily digest emails for one signed-in account. |
 | `bash scripts/user-access.sh disable <email>` / `enable <email>` | Blocks one person now: refuses sign-in and revokes their tokens (and disables them in Cognito when the AWS CLI is set up). Data is kept. |
 | `bash scripts/user-access.sh signups close` / `open` | Flips the stack's `SignUpsOpen` parameter; closed refuses new accounts but still lets a Google login link to an existing email account. |
 | `bash scripts/link-portfolio.sh [email] [name]` | Points a sign-in at an existing secret-link portfolio. |
+
+### Daily digest emails for subscribers
+
+Signed-in users can opt into daily churning digest emails by asking their connected AI app
+(which calls `set_digest_subscription`). Disabled accounts and secret-link-only connections
+without a linked sign-in are skipped, and every email includes a one-click unsubscribe link
+(`GET`/`POST /digest/unsubscribe`).
+
+- Subscribers with no saved cards receive the general daily digest (top `r/churning` and
+  `r/awardtravel` discussions, data points, posts, blog headlines, and tracked Amex NLL links).
+- Subscribers with saved cards automatically get their own 5/24 status, upcoming annual fee
+  anniversaries and 5/24 drop-offs, and `★` highlights on blog articles matching cards they hold.
+- Sent URLs are deduplicated per subscriber in `public_mcp_auth.digest_sent`, separate from the
+  host's personal `churning daily` digest.
+
+Set `SMTP_USER` and `SMTP_PASSWORD` (plus optional `SMTP_HOST`, `SMTP_PORT`, `SMTP_FROM`) in
+`.env`, apply migrations (`uv run --no-sync public-mcp-migrate`), and run:
+
+```bash
+uv run --no-sync public-mcp-digest          # preview (use --email user@x.com to preview their portfolio)
+uv run --no-sync public-mcp-digest --send   # email all active subscribers
+```
 
 Email sign-ups use Cognito's built-in sender, capped at about 50 verification emails a
 day; moving to Amazon SES (which needs a domain you own) lifts that. Google sign-ups aren't

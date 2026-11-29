@@ -71,6 +71,7 @@ HTTP_RULES = (
     ("/oauth/callback", 30, 10 * 60),
     ("/token", 60, 10 * 60),
     ("/revoke", 30, 10 * 60),
+    ("/digest/unsubscribe", 30, 10 * 60),
     ("/", 240, 60),
 )
 # Across all clients, bounding how fast unauthenticated requests can add database rows.

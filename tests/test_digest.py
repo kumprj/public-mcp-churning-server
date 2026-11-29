@@ -1,0 +1,475 @@
+"""Tests for opt-in subscriber digest emails, personalization, unsubscribe links, and MCP tools."""
+
+import hashlib
+import json
+import smtplib
+from datetime import UTC, date, datetime
+from importlib.resources import files
+from types import SimpleNamespace
+
+import psycopg
+import pytest
+from starlette.testclient import TestClient
+
+from public_mcp import digest, server
+
+TODAY = date(2026, 11, 29)
+SECRET = "a" * 43
+HEADERS = {"Accept": "application/json, text/event-stream"}
+
+
+def _ts(hour: int) -> datetime:
+    return datetime(2026, 11, 29, hour, 0, tzinfo=UTC)
+
+
+def _sample_pool() -> digest.DigestPool:
+    return digest.DigestPool(
+        focus=[
+            (
+                "r/churning Daily Question Thread",
+                [
+                    {
+                        "channel": "churning",
+                        "kind": "comment",
+                        "thread_id": "t3_q",
+                        "title": "Question Thread - November 28, 2026",
+                        "snippet": "Ink Preferred approval DP",
+                        "score": 12,
+                        "chatter": 2,
+                        "url": "https://reddit.com/r/churning/q1",
+                    }
+                ],
+            ),
+            (
+                digest._digest_backend().AWARDTRAVEL_HEADING,
+                [
+                    {
+                        "channel": "awardtravel",
+                        "kind": "post",
+                        "thread_id": "t3_a",
+                        "title": "ANA <sweet> spot",
+                        "snippet": "",
+                        "score": 25,
+                        "chatter": 10,
+                        "url": "https://reddit.com/r/awardtravel/a1",
+                    }
+                ],
+            ),
+        ],
+        data_points=[
+            {
+                "channel": "churning",
+                "kind": "comment",
+                "thread_id": "t3_q",
+                "title": "Question Thread - November 28, 2026",
+                "snippet": "Duplicate focus item",
+                "score": 12,
+                "chatter": 2,
+                "url": "https://reddit.com/r/churning/q1",
+            },
+            {
+                "channel": "churning",
+                "kind": "comment",
+                "thread_id": "t3_dp",
+                "title": "Data Point",
+                "snippet": "Approved <b>instantly</b>",
+                "score": 8,
+                "chatter": 1,
+                "url": "https://reddit.com/r/churning/dp1",
+            },
+        ],
+        posts=[
+            {
+                "channel": "churning",
+                "kind": "post",
+                "thread_id": "t3_p1",
+                "title": "New Sapphire offer",
+                "snippet": "",
+                "score": 40,
+                "chatter": 15,
+                "url": "https://reddit.com/r/churning/p1",
+            }
+        ],
+        articles=[
+            {
+                "channel": "Doctor of Credit",
+                "title": "General bank bonus",
+                "url": "https://doc.test/bank",
+                "created_at": _ts(10),
+            },
+            {
+                "channel": "Frequent Miler",
+                "title": "Venture X transfer update",
+                "url": "https://fm.test/vx",
+                "created_at": _ts(9),
+            },
+        ],
+        new_reddit=14,
+        nll_offers=[
+            {
+                "product": "Gold",
+                "title": "Amex Gold 100k NLL",
+                "source_url": "https://doc.test/nll",
+                "link_urls": ["https://amex.test/nll"],
+                "bonus_amount": 100000,
+                "bonus_unit": "points",
+                "spend_amount": 6000,
+                "spend_months": 6,
+                "dated_at": TODAY,
+                "is_new": True,
+            }
+        ],
+    )
+
+
+def test_build_for_owner_personalizes_or_stays_generic():
+    pool = _sample_pool()
+    generic = digest.build_for_owner(pool, [], set())
+    assert generic.cards == []
+    assert [a["url"] for a in generic.articles] == ["https://doc.test/bank", "https://fm.test/vx"]
+    assert all(not a["relevant"] for a in generic.articles)
+    # Focus URL is excluded from data_points.
+    assert [d["url"] for d in generic.data_points] == ["https://reddit.com/r/churning/dp1"]
+
+    cards = [
+        {
+            "issuer": "Capital One",
+            "product": "Venture X",
+            "opened_on": date(2025, 11, 29),
+            "closed_on": None,
+            "annual_fee": 395,
+            "counts_toward_524": True,
+        }
+    ]
+    personal = digest.build_for_owner(pool, cards, {"https://doc.test/bank"})
+    # Relevant card headline sorts first; already-sent URL is skipped.
+    assert [a["url"] for a in personal.articles] == ["https://fm.test/vx"]
+    assert personal.articles[0]["relevant"] is True
+    # Shared pool wasn't mutated.
+    assert "relevant" not in pool.articles[1]
+
+
+def test_render_generic_vs_personalized_and_html_escaping():
+    pool = _sample_pool()
+    generic = digest.build_for_owner(pool, [], set())
+    subject, text = digest.render_digest(
+        generic, TODAY, unsubscribe_url="https://example.ts.net/digest/unsubscribe?token=tok123"
+    )
+    assert subject == "Churning Digest 11-29-2026"
+    assert "NIGHTLY JOB" not in text
+    assert "YOUR PORTFOLIO" not in text
+    assert "mentions a card you hold" not in text
+    assert "Save your cards in your connected AI app" in text
+    assert "Unsubscribe: https://example.ts.net/digest/unsubscribe?token=tok123" in text
+
+    html = digest.render_digest_html(
+        generic, TODAY, unsubscribe_url="https://example.ts.net/digest/unsubscribe?token=tok123&x=1"
+    )
+    assert "Your portfolio" not in html
+    assert "ANA &lt;sweet&gt; spot" in html
+    assert "Approved &lt;b&gt;instantly&lt;/b&gt;" in html
+    assert "<b>instantly</b>" not in html
+    assert 'href="https://example.ts.net/digest/unsubscribe?token=tok123&amp;x=1"' in html
+
+    cards = [
+        {
+            "issuer": "Capital One",
+            "product": "Venture X",
+            "opened_on": date(2025, 11, 29),
+            "closed_on": None,
+            "annual_fee": 395,
+            "counts_toward_524": True,
+        }
+    ]
+    personal = digest.build_for_owner(pool, cards, set())
+    _, personal_text = digest.render_digest(personal, TODAY)
+    assert "YOUR PORTFOLIO" in personal_text
+    assert "5/24: 1/24" in personal_text
+    assert "Capital One Venture X anniversary ($395 annual fee)" in personal_text
+    assert "BLOG HEADLINES (* = mentions a card you hold)" in personal_text
+    assert "* Frequent Miler: Venture X transfer update" in personal_text
+    assert "Save your cards" not in personal_text
+
+    personal_html = digest.render_digest_html(personal, TODAY)
+    assert "Your portfolio" in personal_html
+    assert "&#9733; " in personal_html
+
+
+class _FakeSMTP:
+    def __init__(self, host, port, timeout):
+        self.host = host
+        self.port = port
+        self.messages = []
+        self.fail_for = set()
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+    def starttls(self):
+        pass
+
+    def login(self, user, password):
+        self.login_args = (user, password)
+
+    def send_message(self, msg):
+        if msg["To"] in self.fail_for:
+            raise smtplib.SMTPRecipientsRefused({msg["To"]: (550, b"user unknown")})
+        self.messages.append(msg)
+
+
+def test_send_digests_per_recipient_dedupe_and_error_isolation(monkeypatch):
+    pool = _sample_pool()
+    subscribers = [
+        {"owner": "oauth-alice", "email": "alice@example.com"},
+        {"owner": "oauth-bob", "email": "bob@example.com"},
+    ]
+    cards = [
+        {
+            "owner": "oauth-alice",
+            "issuer": "Capital One",
+            "product": "Venture X",
+            "opened_on": date(2025, 11, 29),
+            "closed_on": None,
+            "annual_fee": 395,
+            "counts_toward_524": True,
+        }
+    ]
+    sent_rows = [("oauth-alice", "https://doc.test/bank")]
+    tokens = {}
+    recorded_sent = []
+
+    class FakeCursor:
+        def executemany(self, sql, params):
+            assert "INSERT INTO public_mcp_auth.digest_sent" in sql
+            recorded_sent.extend(params)
+
+    class FakeConn:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            return False
+
+        def cursor(self):
+            return FakeCursor()
+
+        def execute(self, sql, params=()):
+            self._rows = []
+            if "FROM public_mcp_auth.users" in sql:
+                self._rows = subscribers
+            elif "FROM cards WHERE owner = ANY" in sql:
+                self._rows = cards
+            elif "FROM public_mcp_auth.digest_sent" in sql:
+                self._rows = [{"owner": o, "url": u} for o, u in sent_rows]
+            elif "INSERT INTO public_mcp_auth.digest_tokens" in sql:
+                token_hash, owner, _ = params
+                tokens[token_hash] = owner
+            elif "DELETE FROM public_mcp_auth.digest_tokens WHERE token_hash" in sql:
+                tokens.pop(params[0], None)
+            return self
+
+        def fetchall(self):
+            return self._rows
+
+    monkeypatch.setattr(digest, "_database_backend", lambda: SimpleNamespace(connect=lambda **kw: FakeConn()))
+    monkeypatch.setattr(digest, "collect_pool", lambda conn, hours=36, today=None: pool)
+
+    smtp_instance = _FakeSMTP("smtp.test", 587, 30)
+    smtp_instance.fail_for.add("bob@example.com")
+    smtp_cfg = digest.SmtpSettings("smtp.test", 587, "sender@example.com", "app-pw", "Churning <sender@example.com>")
+    sent, failed = digest.send_digests(
+        smtp_cfg, "example.ts.net", today=TODAY, smtp_factory=lambda *a, **kw: smtp_instance
+    )
+
+    assert (sent, failed) == (1, 1)
+    assert len(smtp_instance.messages) == 1
+    msg = smtp_instance.messages[0]
+    assert msg["To"] == "alice@example.com"
+    assert msg["From"] == "Churning <sender@example.com>"
+    assert msg["List-Unsubscribe"].startswith("<https://example.ts.net/digest/unsubscribe?token=")
+    assert msg["List-Unsubscribe-Post"] == "List-Unsubscribe=One-Click"
+    # Bob's unused token was revoked; Alice's token hash is stored (not plaintext).
+    assert list(tokens.values()) == ["oauth-alice"]
+    raw_token = msg["List-Unsubscribe"].split("token=")[1].rstrip(">")
+    assert raw_token not in tokens
+    assert hashlib.sha256(raw_token.encode()).hexdigest() in tokens
+    # Only Alice's URLs were recorded in digest_sent; Alice skipped https://doc.test/bank.
+    assert all(owner == "oauth-alice" for owner, _ in recorded_sent)
+    assert ("oauth-alice", "https://doc.test/bank") not in recorded_sent
+    assert ("oauth-alice", "https://fm.test/vx") in recorded_sent
+
+
+def test_unsubscribe_endpoint_get_post_and_errors(monkeypatch):
+    raw_token = "unsub-secret-token"
+    token_hash = hashlib.sha256(raw_token.encode()).hexdigest()
+    state = {"tokens": {token_hash: "oauth-alice"}, "digest_enabled": {"oauth-alice": True}}
+
+    class FakeConn:
+        def __init__(self):
+            self._row = None
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            return False
+
+        def execute(self, sql, params=()):
+            self._row = None
+            if "SELECT 1 FROM public_mcp_auth.digest_tokens" in sql:
+                if params[0] in state["tokens"]:
+                    self._row = {"?column?": 1}
+            elif "DELETE FROM public_mcp_auth.digest_tokens WHERE token_hash" in sql:
+                owner = state["tokens"].pop(params[0], None)
+                if owner:
+                    self._row = {"owner": owner}
+            elif "UPDATE public_mcp_auth.users SET digest_enabled = false" in sql:
+                state["digest_enabled"][params[0]] = False
+            elif "DELETE FROM public_mcp_auth.digest_tokens WHERE owner" in sql:
+                state["tokens"] = {k: v for k, v in state["tokens"].items() if v != params[0]}
+            return self
+
+        def fetchone(self):
+            return self._row
+
+    monkeypatch.setattr(digest, "_database_backend", lambda: SimpleNamespace(connect=lambda **kw: FakeConn()))
+    monkeypatch.setenv("MCP_SECRET_SLUGS", json.dumps({"single": SECRET}))
+
+    with TestClient(server.create_app(funnel_host="example.ts.net"), base_url="https://example.ts.net") as client:
+        # Missing / invalid token rejected.
+        assert client.get("/digest/unsubscribe").status_code == 400
+        assert client.get("/digest/unsubscribe?token=wrong").status_code == 400
+
+        # GET renders a confirmation form without unsubscribing (safe against link scanners).
+        get_resp = client.get(f"/digest/unsubscribe?token={raw_token}")
+        assert get_resp.status_code == 200
+        assert get_resp.headers["cache-control"] == "no-store"
+        assert get_resp.headers["x-frame-options"] == "DENY"
+        assert '<form method="post" action="/digest/unsubscribe"' in get_resp.text
+        assert 'name="token" value="unsub-secret-token"' in get_resp.text
+        assert state["digest_enabled"]["oauth-alice"] is True
+
+        # POST (form or RFC 8058 query param) unsubscribes and consumes the token.
+        post_resp = client.post(f"/digest/unsubscribe?token={raw_token}", data={"List-Unsubscribe": "One-Click"})
+        assert post_resp.status_code == 200
+        assert state["digest_enabled"]["oauth-alice"] is False
+        assert state["tokens"] == {}
+
+        # Replaying the consumed token fails cleanly.
+        assert client.post("/digest/unsubscribe", data={"token": raw_token}).status_code == 400
+
+        # DB failure returns sanitized 503.
+        def broken(**kw):
+            raise psycopg.OperationalError("secret dsn")
+
+        monkeypatch.setattr(digest, "_database_backend", lambda: SimpleNamespace(connect=broken))
+        err = client.get(f"/digest/unsubscribe?token={raw_token}")
+        assert err.status_code == 503
+        assert "secret dsn" not in err.text
+
+
+def test_digest_mcp_tools_owner_isolation_and_privacy(monkeypatch):
+    users = {
+        "oauth-alice": {"has_email": True, "digest_enabled": False, "disabled": False},
+        "secret-bob": None,
+        "oauth-disabled": {"has_email": True, "digest_enabled": True, "disabled": True},
+    }
+    cards_owners = {"oauth-alice"}
+
+    class FakeConn:
+        def __init__(self):
+            self._row = None
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            return False
+
+        def execute(self, sql, params=()):
+            self._row = None
+            if "FROM public_mcp_auth.users" in sql:
+                self._row = users.get(params[0])
+            elif "SELECT EXISTS(SELECT 1 FROM cards" in sql:
+                self._row = {"has_cards": params[0] in cards_owners}
+            elif "UPDATE public_mcp_auth.users SET digest_enabled" in sql:
+                enabled, owner = params
+                users[owner]["digest_enabled"] = enabled
+            return self
+
+        def fetchone(self):
+            return self._row
+
+    monkeypatch.setattr(server, "_database_backend", lambda: SimpleNamespace(connect=lambda **kw: FakeConn()))
+
+    get_alice, set_alice = server.digest_tools("oauth-alice")
+    status = get_alice()
+    assert status["eligible"] is True
+    assert status["subscribed"] is False
+    assert status["has_saved_cards"] is True
+    assert "oauth-alice" not in json.dumps(status)
+
+    sub = set_alice(True)
+    assert sub["subscribed"] is True
+    assert users["oauth-alice"]["digest_enabled"] is True
+
+    unsub = set_alice(False)
+    assert unsub["subscribed"] is False
+    assert users["oauth-alice"]["digest_enabled"] is False
+
+    # Secret-link-only user without OAuth email cannot subscribe.
+    get_bob, set_bob = server.digest_tools("secret-bob")
+    assert get_bob()["eligible"] is False
+    with pytest.raises(Exception, match="OAuth"):
+        set_bob(True)
+
+    # Disabled user is blocked.
+    get_dis, set_dis = server.digest_tools("oauth-disabled")
+    with pytest.raises(Exception, match="disabled"):
+        get_dis()
+    with pytest.raises(Exception, match="disabled"):
+        set_dis(True)
+
+    # Tool schema never exposes owner or email arguments.
+    monkeypatch.setenv("MCP_SECRET_SLUGS", json.dumps({"oauth-alice": SECRET}))
+    with TestClient(server.create_app(funnel_host="example.ts.net"), base_url="https://example.ts.net") as client:
+        tools = client.post(
+            f"/{SECRET}/mcp",
+            headers=HEADERS,
+            json={"jsonrpc": "2.0", "id": 1, "method": "tools/list", "params": {}},
+        ).json()["result"]["tools"]
+        setter = next(t for t in tools if t["name"] == "set_digest_subscription")
+        assert set(setter["inputSchema"]["properties"]) == {"enabled"}
+
+    # Database error is sanitized.
+    def broken(**kw):
+        raise psycopg.OperationalError("postgresql://user:pw@host/db")
+
+    monkeypatch.setattr(server, "_database_backend", lambda: SimpleNamespace(connect=broken))
+    with pytest.raises(Exception, match="try again later") as exc:
+        set_alice(True)
+    assert "pw@host" not in str(exc.value)
+
+
+def test_digest_cli_and_migrations(monkeypatch, capsys):
+    assert digest.main(["--send"]) == 2  # missing FUNNEL_HOST
+    monkeypatch.setenv("FUNNEL_HOST", "example.ts.net")
+    assert digest.main(["--send"]) == 2  # missing SMTP
+    assert "SMTP is not configured" in capsys.readouterr().err
+
+    monkeypatch.setenv("SMTP_USER", "me@example.com")
+    monkeypatch.setenv("SMTP_PASSWORD", "pw")
+    monkeypatch.setattr(digest, "send_digests", lambda *a, **kw: (0, 0))
+    assert digest.main(["--send"]) == 0
+    assert "No active digest subscribers." in capsys.readouterr().out
+
+    monkeypatch.setattr(digest, "preview_digest", lambda **kw: ("Churning Digest 11-29-2026", "Body"))
+    assert digest.main([]) == 0
+    assert "Subject: Churning Digest 11-29-2026" in capsys.readouterr().out
+
+    # Verify migration ordering includes 003_digest_subscriptions.sql.
+    migrations = sorted(f.name for f in files("public_mcp.migrations").iterdir() if f.name.endswith(".sql"))
+    assert migrations == ["001_oauth.sql", "002_disabled_users.sql", "003_digest_subscriptions.sql"]

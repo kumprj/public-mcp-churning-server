@@ -4,6 +4,8 @@
 #   bash scripts/user-access.sh list                 # signed-in accounts and their status
 #   bash scripts/user-access.sh disable you@x.com    # block one person now: refuse sign-in, end live connections
 #   bash scripts/user-access.sh enable you@x.com     # undo
+#   bash scripts/user-access.sh digest on you@x.com  # subscribe/unsubscribe a signed-in account to daily digest
+#   bash scripts/user-access.sh digest off you@x.com
 #   bash scripts/user-access.sh signups close        # stop new accounts (existing ones keep working)
 #   bash scripts/user-access.sh signups open
 #
@@ -17,7 +19,7 @@ source "$(dirname "${BASH_SOURCE[0]}")/_db.sh"
 STACK="${COGNITO_STACK:-churning-mcp-auth}"
 REGION="${AWS_REGION:-us-east-1}"
 
-usage() { sed -n '2,10p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 2; }
+usage() { sed -n '2,12p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 2; }
 
 have_aws() { command -v aws >/dev/null 2>&1 && aws sts get-caller-identity >/dev/null 2>&1; }
 
@@ -53,15 +55,30 @@ valid_email() {
 case "${1:-}" in
   list)
     require_db
-    printf '\n  %-36s %-12s %-12s %s\n' EMAIL "SIGNED UP" "LAST LOGIN" STATUS
+    printf '\n  %-36s %-12s %-12s %-8s %s\n' EMAIL "SIGNED UP" "LAST LOGIN" DIGEST STATUS
     sql "SELECT coalesce(email, '(no email)'), to_char(created_at, 'YYYY-MM-DD'), to_char(last_login_at, 'YYYY-MM-DD'),
+           CASE WHEN digest_enabled THEN 'on' ELSE 'off' END,
            CASE WHEN disabled_at IS NULL THEN 'active' ELSE 'disabled ' || to_char(disabled_at, 'YYYY-MM-DD') END
          FROM public_mcp_auth.users ORDER BY created_at;" |
-      while IFS='|' read -r email created last status; do
-        printf '  %-36s %-12s %-12s %s\n' "$email" "$created" "$last" "$status"
+      while IFS='|' read -r email created last digest status; do
+        printf '  %-36s %-12s %-12s %-8s %s\n' "$email" "$created" "$last" "$digest" "$status"
       done
     total="$(sql "SELECT count(*) FROM public_mcp_auth.users;")"
     printf '\n  %s account(s)\n' "$total"
+    ;;
+
+  digest)
+    require_db
+    state="${2:-}"; email="${3:-}"
+    case "$state" in on) value=true ;; off) value=false ;; *) usage ;; esac
+    valid_email "$email"
+    users="$(sql "WITH u AS (
+        UPDATE public_mcp_auth.users SET digest_enabled = :val::boolean
+        WHERE lower(email) = lower(:'email') AND email IS NOT NULL
+        RETURNING 1
+      ) SELECT count(*) FROM u;" "val=$value" "email=$email")"
+    [[ "$users" != 0 ]] || fail "No signed-in account with email $email."
+    ok "Updated $users account(s): daily digest is now $state."
     ;;
 
   disable)
