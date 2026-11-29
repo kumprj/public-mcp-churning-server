@@ -7,7 +7,9 @@ STARTER_PROMPTS = {
         "Explain that I can ask a question immediately or add my cards for tailored guidance. "
         "Use get_portfolio to check existing cards before asking me to enter them. "
         "If reading fails, explain that without assuming my portfolio is empty. "
-        "Ask whether I want to set up my portfolio, explore my next card, or evaluate a redemption. "
+        "Ask whether I want to set up my portfolio, explore my next card, evaluate a redemption, "
+        "or opt in to daily churning digest emails (check status with get_digest_subscription and "
+        "enable only if I ask with set_digest_subscription). "
         "Use 'you', never an internal owner key or connection secret. "
         "Do not repeat the welcome during this conversation unless I ask to start over.",
     ),

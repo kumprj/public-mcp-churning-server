@@ -12,6 +12,7 @@ backend = ["churning-mcp"]
 [project.scripts]
 public-mcp = "public_mcp.server:main"
 public-mcp-migrate = "public_mcp.server:migrate_main"
+public-mcp-digest = "public_mcp.digest:main"
 
 [build-system]
 requires = ["hatchling>=1.26"]

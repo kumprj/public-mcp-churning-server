@@ -42,6 +42,8 @@ def test_links_and_tools(monkeypatch):
                 "list_point_programs",
                 "get_point_balances",
                 "set_point_balance",
+                "get_digest_subscription",
+                "set_digest_subscription",
             }
 
         assert client.get("/wrong/mcp").status_code == 404

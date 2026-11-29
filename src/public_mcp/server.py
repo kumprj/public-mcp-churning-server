@@ -21,7 +21,7 @@ from starlette.middleware import Middleware
 from starlette.responses import JSONResponse
 from starlette.routing import Mount, Route
 
-from public_mcp import auth, limits, metrics
+from public_mcp import auth, digest, limits, metrics
 from public_mcp.onboarding import register_starter_prompts
 
 
@@ -165,6 +165,10 @@ def assistant_instructions() -> str:
         "A saved balance replaces that program's total; do not add it to the existing balance. "
         "For redemption guidance use get_point_balances and mention the recorded dates; these are "
         "user-reported snapshots, not live bank balances. Offer balance entry as optional during setup. "
+        "Users can check or manage daily churning digest emails with get_digest_subscription and "
+        "set_digest_subscription. Only change their subscription when asked; emails go to their "
+        "signed-in account's email address and automatically include 5/24 status, anniversary "
+        "reminders, and blog highlights when cards are saved in their portfolio. "
         "This connection has portfolio read access. Use get_portfolio automatically when answering "
         "questions about card recommendations, application timing, 5/24 status, or fee evaluations "
         "before deciding whether to suggest sharing a portfolio. Prefer portfolio and tool data over "
@@ -313,6 +317,89 @@ def update_card_tool(owner):
     return update_portfolio_card
 
 
+def digest_tools(owner):
+    current_owner = _owner_getter(owner)
+
+    def _digest_personalization(has_cards: bool) -> str:
+        if has_cards:
+            return "Includes your 5/24 status, upcoming anniversaries, and card-relevant blog highlights."
+        return "Sends the general daily digest; add cards to your portfolio to personalize it."
+
+    def get_digest_subscription() -> dict:
+        """Check whether this signed-in account is subscribed to the daily Churning digest email."""
+        owner_id = current_owner()
+        try:
+            with _database_backend().connect(read_only=True) as conn:
+                user = conn.execute(
+                    "SELECT email IS NOT NULL AS has_email, digest_enabled, disabled_at IS NOT NULL AS disabled "
+                    "FROM public_mcp_auth.users WHERE owner = %s",
+                    (owner_id,),
+                ).fetchone()
+                has_cards_row = conn.execute(
+                    "SELECT EXISTS(SELECT 1 FROM cards WHERE owner = %s) AS has_cards",
+                    (owner_id,),
+                ).fetchone()
+        except psycopg.Error:
+            raise ToolError("Could not read digest subscription status. Please try again later.") from None
+        has_cards = bool(has_cards_row and has_cards_row["has_cards"])
+        if not user or not user["has_email"]:
+            return {
+                "eligible": False,
+                "subscribed": False,
+                "has_saved_cards": has_cards,
+                "reason": "Daily digest emails require signing in with an email address via OAuth.",
+            }
+        if user["disabled"]:
+            raise ToolError("This account has been disabled.")
+        return {
+            "eligible": True,
+            "subscribed": bool(user["digest_enabled"]),
+            "has_saved_cards": has_cards,
+            "personalization": _digest_personalization(has_cards),
+        }
+
+    def set_digest_subscription(enabled: bool) -> dict:
+        """Subscribe or unsubscribe this signed-in account from daily Churning digest emails.
+
+        Only change when asked. Uses the email address on the signed-in account; never accepts an
+        email address from input. Personalizes with saved portfolio cards when present.
+        """
+        owner_id = current_owner()
+        try:
+            with _database_backend().connect(read_only=False) as conn:
+                user = conn.execute(
+                    "SELECT email IS NOT NULL AS has_email, disabled_at IS NOT NULL AS disabled "
+                    "FROM public_mcp_auth.users WHERE owner = %s",
+                    (owner_id,),
+                ).fetchone()
+                if not user or not user["has_email"]:
+                    raise ToolError(
+                        "Daily digest emails require signing in with an email address via OAuth. "
+                        "Secret-link-only connections do not have a verified email on file."
+                    )
+                if user["disabled"]:
+                    raise ToolError("This account has been disabled.")
+                conn.execute(
+                    "UPDATE public_mcp_auth.users SET digest_enabled = %s WHERE owner = %s",
+                    (enabled, owner_id),
+                )
+                has_cards_row = conn.execute(
+                    "SELECT EXISTS(SELECT 1 FROM cards WHERE owner = %s) AS has_cards",
+                    (owner_id,),
+                ).fetchone()
+        except psycopg.Error:
+            raise ToolError("Could not update digest subscription. Please try again later.") from None
+        has_cards = bool(has_cards_row and has_cards_row["has_cards"])
+        return {
+            "status": "subscribed" if enabled else "unsubscribed",
+            "subscribed": enabled,
+            "has_saved_cards": has_cards,
+            "personalization": _digest_personalization(has_cards),
+        }
+
+    return get_digest_subscription, set_digest_subscription
+
+
 WRITE = ToolAnnotations(readOnlyHint=False, destructiveHint=False, idempotentHint=True, openWorldHint=False)
 OVERWRITE = ToolAnnotations(readOnlyHint=False, destructiveHint=True, idempotentHint=True, openWorldHint=False)
 
@@ -338,6 +425,9 @@ def _build_server(source, owner, tool_limits: limits.ToolLimits, **settings) -> 
     add(save_balance, OVERWRITE)
     add(add_card_tool(owner), WRITE)
     add(update_card_tool(owner), OVERWRITE)
+    read_digest, write_digest = digest_tools(owner)
+    add(read_digest, source.READ_ONLY)
+    add(write_digest, WRITE)
     return mcp
 
 
@@ -446,6 +536,7 @@ def create_app(slug=None, funnel_host=None, port=None, oauth_provider=None, tool
 
     routes = [
         Route("/health", endpoint=health_check, methods=["GET"]),
+        digest.unsubscribe_route(),
         *(Mount(f"/{secret}", app=child) for secret, child in links),
         # Ahead of the signed-in app, so this metadata (with metadata-document support) shadows the SDK's copy.
         *([metadata] if metadata else []),
