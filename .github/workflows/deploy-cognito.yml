@@ -36,4 +36,5 @@ jobs:
             --template-file infra/cognito.yaml \
             --stack-name churning-mcp-auth \
             --capabilities CAPABILITY_IAM \
+            --tags project=churning-mcp \
             --no-fail-on-empty-changeset
