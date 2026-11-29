@@ -59,7 +59,7 @@ body {
   padding-bottom: env(safe-area-inset-bottom, 0px);
 }
 .wrap {
-  max-width: 46rem;
+  max-width: 64rem;
   margin: 0 auto;
   padding-left: max(20px, env(safe-area-inset-left, 0px));
   padding-right: max(20px, env(safe-area-inset-right, 0px));
@@ -132,6 +132,7 @@ section > p, li { max-width: 40rem; }
 ol.steps { list-style: none; margin: 0; padding: 0; display: grid; gap: 1rem; counter-reset: step; }
 ol.steps > li {
   counter-increment: step;
+  max-width: none;
   display: grid; grid-template-columns: 2.4rem 1fr; gap: 0 1rem;
   background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 1.15rem 1.25rem;
 }
@@ -157,11 +158,24 @@ blockquote.prompt {
 }
 .table-wrap { overflow-x: auto; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); }
 table { border-collapse: collapse; width: 100%; min-width: 30rem; font-size: 0.95rem; }
-table.apps { min-width: 40rem; }
-table.apps td:first-child { white-space: nowrap; }
+table.apps { min-width: 0; table-layout: fixed; }
+table.apps th:first-child { width: 19%; }
+table.apps th:nth-child(2) { width: 26%; }
+table.apps td { overflow-wrap: anywhere; }
 th, td { text-align: left; vertical-align: top; padding: 0.7rem 0.9rem; border-bottom: 1px solid var(--line); }
 tr:last-child td { border-bottom: 0; }
 th { font: 600 var(--step--1)/1.3 var(--font-body); letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); }
+
+@media (max-width: 600px) {
+  table.apps, table.apps tbody, table.apps tr, table.apps td { display: block; width: 100%; }
+  table.apps thead { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
+  table.apps tr { padding: 0.75rem 0.9rem; border-bottom: 1px solid var(--line); }
+  table.apps tr:last-child { border-bottom: 0; }
+  table.apps td { padding: 0.2rem 0; border: 0; }
+  table.apps td::before { display: block; content: "App"; font: 600 var(--step--1)/1.3 var(--font-body); color: var(--muted); }
+  table.apps td:nth-child(2)::before { content: "Plan"; }
+  table.apps td:nth-child(3)::before { content: "Where to add it"; }
+}
 
 .facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(13rem, 1fr)); gap: 0.9rem; }
 .fact { display: grid; gap: 0.35rem; align-content: start; padding: 1rem 1.1rem; border-top: 3px solid var(--accent); background: var(--surface); border-radius: 4px 4px 10px 10px; }
@@ -217,9 +231,9 @@ footer { border-top: 1px solid var(--line); padding-block: 1.5rem 2.5rem; color:
                 <thead><tr><th scope="col">App</th><th scope="col">Plan</th><th scope="col">Where to add it</th></tr></thead>
                 <tbody>
                   <tr><td><b>Claude</b> (easiest)</td><td>Free plan includes 1 custom connector</td><td>Web or desktop: <b>Customize → Connectors → + Add → Add custom connector</b> (newer versions may say <b>Plugins</b>). Choose <b>Sign in now</b> and OAuth client <b>Use Claude's published identity</b>, then <b>Add → Connect</b>.</td></tr>
-                  <tr><td><b>ChatGPT</b></td><td>Plus, Pro, Team, or Enterprise</td><td>chatgpt.com: <b>Settings → Connectors → Developer mode → Add custom MCP server</b>, paste, authentication <b>OAuth</b>.</td></tr>
-                  <tr><td><b>Gemini</b></td><td>Free (US, 18+, <b>Keep Activity</b> on)</td><td>gemini.google.com: <b>Preferences → Skills → Connectors</b>, paste, accept.</td></tr>
-                  <tr><td><b>Perplexity</b></td><td>Pro, Max, or Enterprise</td><td>Web or desktop: <b>Account Settings → Connectors → Add Connector</b>, paste, authentication <b>OAuth</b>. Leave client ID and secret empty.</td></tr>
+                  <tr><td><b>ChatGPT</b></td><td>Pro (read/fetch); Business or Enterprise/Edu (full MCP)</td><td>On the web: <b>Plugins → Add custom MCP server</b>, paste the URL, and choose <b>OAuth</b>.</td></tr>
+                  <tr><td><b>Gemini</b></td><td>Personal US account, 18+, History on</td><td>gemini.google.com: <b>Settings → Connected Apps → Add a custom app</b>, then paste the URL.</td></tr>
+                  <tr><td><b>Perplexity</b></td><td>Pro, Max, or Enterprise</td><td>Add a remote MCP connector with <b>OAuth</b>; on Mac: <b>Plugins → Add custom → Connector → Add MCP connector</b>.</td></tr>
                   <tr><td><b>Coding and desktop tools</b></td><td>Claude Code, Cursor, VS Code, Codex, Gemini CLI, and others</td><td>Add it as a remote (Streamable HTTP) MCP server, for example <code>claude mcp add --transport http churning &lt;URL&gt;</code>. A browser opens to sign in.</td></tr>
                 </tbody>
               </table>

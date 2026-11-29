@@ -63,6 +63,7 @@ DEFAULT_REDIRECT_URIS = (
     "https://claude.ai/api/mcp/auth_callback",
     "https://claude.com/api/mcp/auth_callback",
     "https://chatgpt.com/connector_platform_oauth_redirect",
+    "https://chatgpt.com/connector/oauth/*",
     "https://www.perplexity.ai/rest/connections/oauth_callback",
     "https://enterprise.perplexity.ai/rest/connections/oauth_callback",
     "https://oauth-redirect.googleusercontent.com/r/user_bound_custom-mcp-*",
@@ -373,6 +374,7 @@ class CognitoOAuthProvider:
         redirect_uris: frozenset[str] | None = None,
         http_client: Callable[[], httpx.AsyncClient] = httpx.AsyncClient,
         metadata_hosts: frozenset[str] | None = None,
+        client_count_publisher: Callable[[int], None] | None = None,
     ):
         self.cognito = cognito
         self.store = store
@@ -382,6 +384,12 @@ class CognitoOAuthProvider:
         self._http_client = http_client
         self.metadata_hosts = client_metadata_hosts() if metadata_hosts is None else metadata_hosts
         self._metadata_cache: dict[str, tuple[float, OAuthClientInformationFull | None]] = {}
+        self.client_count_publisher = client_count_publisher
+
+    async def publish_client_count(self) -> None:
+        if self.client_count_publisher is not None:
+            count = await self._store("count", "client")
+            await anyio.to_thread.run_sync(self.client_count_publisher, count)
 
     async def _store(self, method: str, *args):
         try:
@@ -460,9 +468,14 @@ class CognitoOAuthProvider:
             if not is_allowed_redirect(str(uri), self.redirect_uris):
                 raise RegistrationError("invalid_redirect_uri", "This redirect URI is not allowed on this server.")
         if await self._store("count", "client") >= MAX_REGISTERED_CLIENTS:
-            raise RegistrationError("invalid_client_metadata", "Registration is temporarily closed. Try again later.")
+            raise RegistrationError(
+                "invalid_client_metadata",
+                "Connector registration is full. The maintainer has been alerted and will resolve the issue. "
+                "Please try again in 24 hours.",
+            )
         data = client_info.model_dump(mode="json", exclude_none=True)
         await self._store("put", "client", _hash(client_info.client_id), data, None)
+        await self.publish_client_count()
 
     # Authorization: send the browser to Cognito, then turn its callback into our own code.
 

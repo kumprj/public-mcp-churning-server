@@ -21,7 +21,7 @@ from starlette.middleware import Middleware
 from starlette.responses import JSONResponse
 from starlette.routing import Mount, Route
 
-from public_mcp import auth, limits
+from public_mcp import auth, limits, metrics
 from public_mcp.onboarding import register_starter_prompts
 
 
@@ -375,7 +375,9 @@ def create_app(slug=None, funnel_host=None, port=None, oauth_provider=None, tool
         raise ValueError("PORT must be between 1 and 65535")
     base_url = f"https://{funnel_host}"
     if oauth_provider is None and (cognito := auth.CognitoSettings.from_env()):
-        oauth_provider = auth.CognitoOAuthProvider(cognito, _auth_store(), base_url)
+        oauth_provider = auth.CognitoOAuthProvider(
+            cognito, _auth_store(), base_url, client_count_publisher=metrics.publish_registered_clients
+        )
 
     if slug is not None:
         secrets = {"single": slug}
@@ -435,6 +437,8 @@ def create_app(slug=None, funnel_host=None, port=None, oauth_provider=None, tool
         async with AsyncExitStack() as stack:
             for child in apps:
                 await stack.enter_async_context(child.router.lifespan_context(child))
+            if oauth_provider:
+                await oauth_provider.publish_client_count()
             yield
 
     async def health_check(request):

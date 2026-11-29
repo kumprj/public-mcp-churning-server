@@ -1,5 +1,6 @@
 """End-to-end OAuth sign-in against an in-memory store and a mocked Cognito token endpoint."""
 
+import asyncio
 import base64
 import hashlib
 import json
@@ -245,6 +246,9 @@ GEMINI = "https://oauth-redirect.googleusercontent.com"
         "https://evil.example/callback",
         "https://claude.ai.evil.example/api/mcp/auth_callback",
         "http://claude.ai/x",
+        "https://chatgpt.com/connector/oauth/",  # callback ID is required
+        "https://chatgpt.com/connector/oauth/id/extra",
+        "https://chatgpt.com/connector/oauth/id?next=https://evil.example",
         GEMINI + "/r/user_bound_custom-mcp-",  # wildcard needs a tail
         GEMINI + "/r/user_bound_custom-mcp-abc/../evil",
         GEMINI + "/r/user_bound_custom-mcp-abc?next=https://evil.example",
@@ -261,6 +265,7 @@ def test_registration_rejects_unlisted_redirects(client, redirect_uri):
     "redirect_uri",
     [
         "https://chatgpt.com/connector_platform_oauth_redirect",
+        "https://chatgpt.com/connector/oauth/3f2a1b4c-5678-90ab-cdef-1234567890ab",
         "https://www.perplexity.ai/rest/connections/oauth_callback",
         "https://enterprise.perplexity.ai/rest/connections/oauth_callback",
         GEMINI + "/r/user_bound_custom-mcp-1c0d36c88983d5e09b17fcee",
@@ -540,7 +545,19 @@ def test_registration_closes_at_the_client_ceiling(client, store, monkeypatch):
     assert register(client).status_code == 201
     assert register(client).status_code == 201
     full = register(client)
-    assert full.status_code == 400 and "temporarily closed" in full.json()["error_description"]
+    assert full.status_code == 400
+    assert "try again in 24 hours" in full.json()["error_description"]
+    assert "maintainer has been alerted" in full.json()["error_description"]
+
+
+def test_registration_publishes_current_client_count(store):
+    counts = []
+    provider = auth.CognitoOAuthProvider(COGNITO, store, BASE, client_count_publisher=counts.append)
+    asyncio.run(provider.publish_client_count())
+    assert counts == [0]
+    store.put("client", "one", {}, None)
+    asyncio.run(provider.publish_client_count())
+    assert counts == [0, 1]
 
 
 def test_authorize_refuses_past_the_pending_ceiling(client, monkeypatch):
