@@ -283,7 +283,10 @@ is stored for support only. To give an existing secret-link user their saved car
 they sign in, run `bash scripts/link-portfolio.sh` from the repo root on the server (it sets that row's `owner` to
 their secret-link key after safety checks). Chat apps may register only
 the redirect URIs in `OAUTH_REDIRECT_URIS` (default: Claude and ChatGPT) or loopback
-addresses. The database role also needs CREATE on the database for the migration (or run
+addresses. Claude can also skip registration with its published identity (a Client ID
+Metadata Document): the server fetches the document only from `OAUTH_CLIENT_METADATA_HOSTS`
+(default `claude.ai`, `claude.com`), accepts public clients only, and keeps the same
+redirect allowlist. The database role also needs CREATE on the database for the migration (or run
 it as an owner role), then SELECT, INSERT, UPDATE, and DELETE on `public_mcp_auth` tables.
 
 ## Access and data isolation

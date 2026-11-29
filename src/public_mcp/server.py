@@ -324,24 +324,21 @@ def _auth_store():
     return auth.PostgresAuthStore(lambda: _database_backend().connect(read_only=False))
 
 
-def _oauth_server(source, provider: auth.CognitoOAuthProvider, base_url: str) -> MCPServer:
-    mcp = _build_server(
-        source,
-        auth.signed_in_owner,
-        auth=AuthSettings(
-            issuer_url=base_url,
-            resource_server_url=provider.resource,
-            validate_token_resource=True,
-            required_scopes=[auth.SCOPE],
-            client_registration_options=ClientRegistrationOptions(
-                enabled=True, valid_scopes=[auth.SCOPE], default_scopes=[auth.SCOPE]
-            ),
-            revocation_options=RevocationOptions(enabled=True),
+def _oauth_server(source, provider: auth.CognitoOAuthProvider, base_url: str) -> tuple[MCPServer, Route]:
+    """The signed-in registry, plus the metadata route that replaces the SDK's to advertise metadata documents."""
+    settings = AuthSettings(
+        issuer_url=base_url,
+        resource_server_url=provider.resource,
+        validate_token_resource=True,
+        required_scopes=[auth.SCOPE],
+        client_registration_options=ClientRegistrationOptions(
+            enabled=True, valid_scopes=[auth.SCOPE], default_scopes=[auth.SCOPE]
         ),
-        auth_server_provider=provider,
+        revocation_options=RevocationOptions(enabled=True),
     )
+    mcp = _build_server(source, auth.signed_in_owner, auth=settings, auth_server_provider=provider)
     mcp.custom_route(auth.CALLBACK_PATH, methods=["GET"])(provider.handle_callback)
-    return mcp
+    return mcp, auth.metadata_route(settings)
 
 
 def create_app(slug=None, funnel_host=None, port=None, oauth_provider=None):
@@ -403,7 +400,10 @@ def create_app(slug=None, funnel_host=None, port=None, oauth_provider=None):
     # Separate registries prevent personal tools from appearing on other links.
     links = [(secret, http_app(_build_server(source, owner))) for owner, secret in secrets.items()]
     # Signed-in users share one registry; each call resolves its owner from the bearer token.
-    signed_in = http_app(_oauth_server(source, oauth_provider, base_url)) if oauth_provider else None
+    signed_in, metadata = None, None
+    if oauth_provider:
+        oauth_mcp, metadata = _oauth_server(source, oauth_provider, base_url)
+        signed_in = http_app(oauth_mcp)
     apps = [child for _, child in links] + ([signed_in] if signed_in else [])
 
     @asynccontextmanager
@@ -419,6 +419,8 @@ def create_app(slug=None, funnel_host=None, port=None, oauth_provider=None):
     routes = [
         Route("/health", endpoint=health_check, methods=["GET"]),
         *(Mount(f"/{secret}", app=child) for secret, child in links),
+        # Ahead of the signed-in app, so this metadata (with metadata-document support) shadows the SDK's copy.
+        *([metadata] if metadata else []),
         # Last, so secret links win: serves /mcp, OAuth metadata, /authorize, /token, /register, the callback.
         *([Mount("", app=signed_in)] if signed_in else []),
     ]

@@ -23,6 +23,7 @@ from uuid import uuid4
 import anyio.to_thread
 import httpx
 import psycopg
+from mcp.server.auth.handlers.metadata import MetadataHandler
 from mcp.server.auth.middleware.auth_context import get_access_token
 from mcp.server.auth.provider import (
     AccessToken,
@@ -34,12 +35,16 @@ from mcp.server.auth.provider import (
     TokenError,
     construct_redirect_uri,
 )
+from mcp.server.auth.routes import build_metadata, cors_middleware
+from mcp.server.auth.settings import AuthSettings
 from mcp.server.mcpserver.exceptions import ToolError
 from mcp.shared.auth import OAuthClientInformationFull, OAuthToken
 from psycopg.rows import tuple_row
 from psycopg.types.json import Jsonb
+from pydantic import AnyUrl, ValidationError
 from starlette.requests import Request
 from starlette.responses import HTMLResponse, RedirectResponse, Response
+from starlette.routing import Route
 
 SCOPE = "churning"
 CALLBACK_PATH = "/oauth/callback"
@@ -56,6 +61,12 @@ DEFAULT_REDIRECT_URIS = (
     "https://chatgpt.com/connector_platform_oauth_redirect",
 )
 _LOOPBACK_HOSTS = {"localhost", "127.0.0.1", "::1"}
+
+# Client ID Metadata Documents (Claude's "published identity"): a client_id that is an https URL names a JSON
+# document describing the client. Only these hosts are fetched, so the lookup can't be aimed at arbitrary servers.
+DEFAULT_CLIENT_METADATA_HOSTS = ("claude.ai", "claude.com")
+CLIENT_METADATA_MAX_BYTES = 16 * 1024
+CLIENT_METADATA_TTL = 60 * 60
 # Cognito's error on the first federated login after the pre-signup trigger links accounts.
 _JUST_LINKED = "Already found an entry for username"
 
@@ -109,6 +120,91 @@ def is_allowed_redirect(uri: str, allowed: frozenset[str]) -> bool:
     parts = urlsplit(uri)
     # RFC 8252 §7.3: native clients listen on an arbitrary loopback port.
     return parts.scheme == "http" and parts.hostname in _LOOPBACK_HOSTS and not parts.username
+
+
+def client_metadata_hosts() -> frozenset[str]:
+    raw = os.environ.get("OAUTH_CLIENT_METADATA_HOSTS", "").strip()
+    if not raw:
+        return frozenset(DEFAULT_CLIENT_METADATA_HOSTS)
+    try:
+        hosts = json.loads(raw)
+    except ValueError:
+        raise ValueError("OAUTH_CLIENT_METADATA_HOSTS must be a JSON list of hostnames") from None
+    if not isinstance(hosts, list) or not all(isinstance(h, str) and re.fullmatch(r"[a-z0-9.-]+", h) for h in hosts):
+        raise ValueError("OAUTH_CLIENT_METADATA_HOSTS must be a JSON list of lowercase hostnames")
+    return frozenset(hosts)
+
+
+def metadata_route(settings: AuthSettings) -> Route:
+    """Authorization server metadata, as the SDK builds it plus Client ID Metadata Document support.
+
+    Claude only offers its published identity when both the flag and the public-client "none" method appear.
+    """
+    metadata = build_metadata(
+        settings.issuer_url,
+        settings.service_documentation_url,
+        settings.client_registration_options,
+        settings.revocation_options,
+    )
+    metadata.client_id_metadata_document_supported = True
+    metadata.token_endpoint_auth_methods_supported = ["none", *(metadata.token_endpoint_auth_methods_supported or [])]
+    return Route(
+        "/.well-known/oauth-authorization-server",
+        endpoint=cors_middleware(MetadataHandler(metadata).handle, ["GET", "OPTIONS"]),
+        methods=["GET", "OPTIONS"],
+    )
+
+
+class _PublishedClient(OAuthClientInformationFull):
+    """A client described by its metadata document. Loopback redirects match on any port (RFC 8252 §7.3)."""
+
+    def validate_redirect_uri(self, redirect_uri: AnyUrl | None) -> AnyUrl:
+        if redirect_uri is not None:
+            asked = urlsplit(str(redirect_uri))
+            if asked.scheme == "http" and asked.hostname in _LOOPBACK_HOSTS:
+                for uri in self.redirect_uris or ():
+                    listed = urlsplit(str(uri))
+                    if (listed.scheme, listed.hostname, listed.path, listed.query) == (
+                        asked.scheme,
+                        asked.hostname,
+                        asked.path,
+                        asked.query,
+                    ):
+                        return redirect_uri
+        return super().validate_redirect_uri(redirect_uri)
+
+
+def _metadata_url_ok(url: str, hosts: frozenset[str]) -> bool:
+    try:
+        parts = urlsplit(url)
+        port = parts.port
+    except ValueError:
+        return False
+    segments = parts.path.split("/")
+    return (
+        parts.scheme == "https"
+        and parts.hostname in hosts
+        and port in (None, 443)
+        and not parts.username
+        and not parts.password
+        and not parts.fragment
+        and parts.path not in ("", "/")
+        and "." not in segments
+        and ".." not in segments
+    )
+
+
+def _cache_seconds(cache_control: str) -> int:
+    directives = [d.strip().lower() for d in cache_control.split(",")]
+    if "no-store" in directives or "no-cache" in directives:
+        return 0
+    for directive in directives:
+        if directive.startswith("max-age="):
+            try:
+                return max(60, min(int(directive[8:]), 24 * 60 * 60))
+            except ValueError:
+                break
+    return CLIENT_METADATA_TTL
 
 
 def signed_in_owner() -> str:
@@ -247,6 +343,7 @@ class CognitoOAuthProvider:
         *,
         redirect_uris: frozenset[str] | None = None,
         http_client: Callable[[], httpx.AsyncClient] = httpx.AsyncClient,
+        metadata_hosts: frozenset[str] | None = None,
     ):
         self.cognito = cognito
         self.store = store
@@ -254,6 +351,8 @@ class CognitoOAuthProvider:
         self.callback_url = f"{base_url}{CALLBACK_PATH}"
         self.redirect_uris = allowed_redirect_uris() if redirect_uris is None else redirect_uris
         self._http_client = http_client
+        self.metadata_hosts = client_metadata_hosts() if metadata_hosts is None else metadata_hosts
+        self._metadata_cache: dict[str, tuple[float, OAuthClientInformationFull | None]] = {}
 
     async def _store(self, method: str, *args):
         try:
@@ -264,8 +363,68 @@ class CognitoOAuthProvider:
     # Clients
 
     async def get_client(self, client_id: str) -> OAuthClientInformationFull | None:
+        if client_id.startswith("https://"):
+            return await self._published_client(client_id)
         data = await self._store("get", "client", _hash(client_id))
         return OAuthClientInformationFull.model_validate(data) if data else None
+
+    async def _published_client(self, url: str) -> OAuthClientInformationFull | None:
+        cached = self._metadata_cache.get(url)
+        if cached and cached[0] > time.time():
+            return cached[1]
+        if not _metadata_url_ok(url, self.metadata_hosts):
+            return None
+        client, ttl = None, 60  # failures are cached briefly so a bad client can't make us refetch in a loop
+        try:
+            async with self._http_client() as http:
+                async with http.stream(
+                    "GET", url, headers={"Accept": "application/json"}, timeout=5, follow_redirects=False
+                ) as response:
+                    body = b""
+                    if response.status_code == 200:
+                        async for chunk in response.aiter_bytes():
+                            body += chunk
+                            if len(body) > CLIENT_METADATA_MAX_BYTES:
+                                body = b""
+                                break
+                    cache_control = response.headers.get("cache-control", "")
+            if body:
+                client = self._client_from_document(url, json.loads(body))
+                if client:
+                    ttl = _cache_seconds(cache_control)
+        except (httpx.HTTPError, ValueError):
+            client = None
+        if ttl:
+            self._metadata_cache[url] = (time.time() + ttl, client)
+        return client
+
+    def _client_from_document(self, url: str, document: Any) -> OAuthClientInformationFull | None:
+        if not isinstance(document, dict) or document.get("client_id") != url:
+            return None
+        # Public clients only: a metadata document can't carry a shared secret.
+        if document.get("token_endpoint_auth_method", "none") != "none" or "client_secret" in document:
+            return None
+        redirects = [
+            uri
+            for uri in document.get("redirect_uris") or []
+            if isinstance(uri, str) and is_allowed_redirect(uri, self.redirect_uris)
+        ]
+        grant_types = document.get("grant_types") or ["authorization_code", "refresh_token"]
+        if not redirects or not isinstance(grant_types, list) or "authorization_code" not in grant_types:
+            return None
+        name = document.get("client_name")
+        try:
+            return _PublishedClient(
+                client_id=url,
+                client_name=name if isinstance(name, str) else None,
+                redirect_uris=redirects,
+                grant_types=[g for g in grant_types if g in ("authorization_code", "refresh_token")],
+                response_types=["code"],
+                token_endpoint_auth_method="none",
+                scope=SCOPE,
+            )
+        except ValidationError:
+            return None
 
     async def register_client(self, client_info: OAuthClientInformationFull) -> None:
         for uri in client_info.redirect_uris or ():

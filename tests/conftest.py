@@ -53,3 +53,4 @@ def isolated_backend(monkeypatch):
     for name in ("DOMAIN", "USER_POOL_ID", "CLIENT_ID", "CLIENT_SECRET"):
         monkeypatch.delenv(f"COGNITO_{name}", raising=False)
     monkeypatch.delenv("OAUTH_REDIRECT_URIS", raising=False)
+    monkeypatch.delenv("OAUTH_CLIENT_METADATA_HOSTS", raising=False)

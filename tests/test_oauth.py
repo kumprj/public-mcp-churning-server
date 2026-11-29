@@ -71,8 +71,20 @@ def store():
 
 
 @pytest.fixture
-def client(monkeypatch, store, cognito_tokens):
+def published():
+    """Client ID Metadata Documents to serve, keyed by URL, as (status, body, headers); plus a fetch log."""
+    return {"docs": {}, "fetches": []}
+
+
+@pytest.fixture
+def client(monkeypatch, store, cognito_tokens, published):
     def upstream(request: httpx.Request) -> httpx.Response:
+        if request.method == "GET":
+            published["fetches"].append(str(request.url))
+            status, body, headers = published["docs"].get(str(request.url), (404, b"", {}))
+            return httpx.Response(
+                status, content=body if isinstance(body, bytes) else json.dumps(body).encode(), headers=headers
+            )
         assert str(request.url) == f"{COGNITO.domain}/oauth2/token"
         form = parse_qs(request.content.decode())
         assert form["redirect_uri"] == [f"{BASE}/oauth/callback"] and form["code_verifier"]
@@ -362,3 +374,119 @@ def test_first_login_after_account_link_retries_once(client, cognito_tokens):
     # Only once: a second linking error goes back to the client instead of looping.
     back = client.get("/oauth/callback", params=linked | {"state": new_state})
     assert parse_qs(urlsplit(back.headers["location"]).query)["error"] == ["access_denied"]
+
+
+CLAUDE_CIMD = "https://claude.ai/oauth/test-client-metadata"
+
+
+def cimd(**overrides):
+    return {
+        "client_id": CLAUDE_CIMD,
+        "client_name": "Claude",
+        "redirect_uris": [CLAUDE_REDIRECT],
+        "grant_types": ["authorization_code", "refresh_token"],
+        "response_types": ["code"],
+        "token_endpoint_auth_method": "none",
+    } | overrides
+
+
+def authorize(client, client_id, redirect_uri=CLAUDE_REDIRECT):
+    return client.get(
+        "/authorize",
+        params={
+            "response_type": "code",
+            "client_id": client_id,
+            "redirect_uri": redirect_uri,
+            "code_challenge": CHALLENGE,
+            "code_challenge_method": "S256",
+            "state": "client-state",
+        },
+    )
+
+
+def test_metadata_advertises_client_id_metadata_documents(client):
+    metadata = client.get("/.well-known/oauth-authorization-server").json()
+    assert metadata["client_id_metadata_document_supported"] is True
+    assert "none" in metadata["token_endpoint_auth_methods_supported"]
+    assert metadata["registration_endpoint"] == f"{BASE}/register"  # registration still offered
+
+
+def test_published_identity_signs_in_without_registration(client, cognito_tokens, published, portfolio_owners, store):
+    published["docs"][CLAUDE_CIMD] = (200, cimd(), {"cache-control": "max-age=600"})
+    returned = sign_in(client, cognito_tokens, CLAUDE_CIMD)
+    tokens = exchange(client, CLAUDE_CIMD, returned["code"][0])
+    assert tokens.status_code == 200
+    assert call_portfolio(client, tokens.json()["access_token"]).status_code == 200
+    assert portfolio_owners == [store.users["sub-alice"]]
+    refresh = {"grant_type": "refresh_token", "refresh_token": tokens.json()["refresh_token"], "client_id": CLAUDE_CIMD}
+    assert client.post("/token", data=refresh).status_code == 200
+    # Cached for the document's max-age: one fetch across authorize, token, and refresh.
+    assert published["fetches"] == [CLAUDE_CIMD]
+    assert not any(kind == "client" for kind, _ in store.records)
+
+
+@pytest.mark.parametrize(
+    ("url", "doc"),
+    [
+        ("https://evil.example/oauth/metadata", cimd(client_id="https://evil.example/oauth/metadata")),
+        ("https://claude.ai.evil.example/x", cimd(client_id="https://claude.ai.evil.example/x")),
+        ("https://claude.ai:8443/x", cimd(client_id="https://claude.ai:8443/x")),
+        ("https://claude.ai/", cimd(client_id="https://claude.ai/")),
+        ("https://claude.ai/a/../b", cimd(client_id="https://claude.ai/a/../b")),
+    ],
+)
+def test_metadata_documents_only_fetched_from_allowed_urls(client, published, url, doc):
+    published["docs"][url] = (200, doc, {})
+    response = authorize(client, url)
+    assert response.status_code == 400
+    assert published["fetches"] == []
+
+
+@pytest.mark.parametrize(
+    "served",
+    [
+        (200, cimd(client_id="https://claude.ai/oauth/someone-else"), {}),
+        (200, cimd(token_endpoint_auth_method="client_secret_basic"), {}),
+        (200, cimd(client_secret="shh"), {}),
+        (200, cimd(redirect_uris=["https://evil.example/callback"]), {}),
+        (200, cimd(grant_types=["client_credentials"]), {}),
+        (200, b"not json", {}),
+        (200, b"{" + b" " * (auth.CLIENT_METADATA_MAX_BYTES + 10) + b"}", {}),
+        (302, b"", {"location": "https://evil.example/metadata"}),
+        (500, b"", {}),
+    ],
+)
+def test_bad_metadata_documents_are_rejected(client, published, served):
+    published["docs"][CLAUDE_CIMD] = served
+    assert authorize(client, CLAUDE_CIMD).status_code == 400
+    assert published["fetches"] == [CLAUDE_CIMD]  # redirects are never followed
+    authorize(client, CLAUDE_CIMD)
+    assert published["fetches"] == [CLAUDE_CIMD]  # failures are cached briefly, not refetched per request
+
+
+def test_disallowed_redirects_are_dropped_from_documents(client, published):
+    published["docs"][CLAUDE_CIMD] = (200, cimd(redirect_uris=["https://evil.example/cb", CLAUDE_REDIRECT]), {})
+    assert authorize(client, CLAUDE_CIMD).status_code == 302
+    assert authorize(client, CLAUDE_CIMD, "https://evil.example/cb").status_code == 400
+
+
+def test_loopback_redirects_match_any_port(client, published):
+    published["docs"][CLAUDE_CIMD] = (200, cimd(redirect_uris=["http://localhost/callback"]), {})
+    assert authorize(client, CLAUDE_CIMD, "http://localhost:3118/callback").status_code == 302
+    assert authorize(client, CLAUDE_CIMD, "http://localhost:3118/other").status_code == 400
+    assert authorize(client, CLAUDE_CIMD, "http://127.0.0.1:3118/callback").status_code == 400
+
+
+def test_no_store_documents_are_refetched(client, published):
+    published["docs"][CLAUDE_CIMD] = (200, cimd(), {"cache-control": "no-store"})
+    authorize(client, CLAUDE_CIMD)
+    authorize(client, CLAUDE_CIMD)
+    assert published["fetches"] == [CLAUDE_CIMD, CLAUDE_CIMD]
+
+
+def test_metadata_hosts_config(monkeypatch):
+    monkeypatch.setenv("OAUTH_CLIENT_METADATA_HOSTS", '["claude.ai"]')
+    assert auth.client_metadata_hosts() == frozenset({"claude.ai"})
+    monkeypatch.setenv("OAUTH_CLIENT_METADATA_HOSTS", '["Claude.AI/x"]')
+    with pytest.raises(ValueError):
+        auth.client_metadata_hosts()
