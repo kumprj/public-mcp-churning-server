@@ -1,0 +1,39 @@
+name: Deploy Cognito
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - infra/cognito.yaml
+      - .github/workflows/deploy-cognito.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: deploy-cognito
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v6.3.1
+        with:
+          role-to-assume: ${{ vars.COGNITO_DEPLOY_ROLE_ARN }}
+          aws-region: us-east-1
+          allowed-account-ids: '875660052076'
+      - name: Validate template
+        run: aws cloudformation validate-template --template-body file://infra/cognito.yaml
+      - name: Deploy stack
+        run: |
+          aws cloudformation deploy \
+            --template-file infra/cognito.yaml \
+            --stack-name churning-mcp-auth \
+            --capabilities CAPABILITY_IAM \
+            --no-fail-on-empty-changeset

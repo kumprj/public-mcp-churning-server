@@ -1,0 +1,242 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: >-
+  Cognito sign-in for the Churning MCP server: email/password users plus Google federated into one pool,
+  a confidential app client for https://<CallbackHost>/oauth/callback, and a pre-signup trigger that links a
+  Google login to an existing email account with the same verified address.
+
+Parameters:
+  DomainPrefix:
+    Type: String
+    Default: churning-mcp
+    AllowedPattern: "^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$"
+    Description: Cognito managed login prefix, giving https://<prefix>.auth.<region>.amazoncognito.com
+  CallbackHost:
+    Type: String
+    AllowedPattern: "^[a-zA-Z0-9](?:[a-zA-Z0-9.-]*[a-zA-Z0-9])?$"
+    Description: The server's FUNNEL_HOST (hostname only); the app client callback is https://<host>/oauth/callback
+  GoogleClientId:
+    Type: String
+    Default: ""
+    Description: Google OAuth web client ID. Leave empty to deploy without Google sign-in.
+  GoogleClientSecret:
+    Type: String
+    Default: ""
+    NoEcho: true
+    Description: Google OAuth web client secret
+  SignUpsOpen:
+    Type: String
+    Default: "true"
+    AllowedValues: ["true", "false"]
+    Description: >-
+      Kill switch. "false" refuses new accounts (email and Google); existing users still sign in, and a Google
+      login can still link to an existing email account.
+
+Conditions:
+  HasGoogle: !Not [!Equals [!Ref GoogleClientId, ""]]
+
+Resources:
+  UserPool:
+    Type: AWS::Cognito::UserPool
+    Properties:
+      UserPoolName: churning-mcp
+      UserPoolTier: ESSENTIALS
+      DeletionProtection: ACTIVE
+      UsernameAttributes: [email]
+      AutoVerifiedAttributes: [email]
+      UsernameConfiguration:
+        CaseSensitive: false
+      AdminCreateUserConfig:
+        AllowAdminCreateUserOnly: false
+      AccountRecoverySetting:
+        RecoveryMechanisms:
+          - Name: verified_email
+            Priority: 1
+      Policies:
+        PasswordPolicy:
+          MinimumLength: 12
+          RequireLowercase: false
+          RequireUppercase: false
+          RequireNumbers: false
+          RequireSymbols: false
+      Schema:
+        - Name: email
+          AttributeDataType: String
+          Required: true
+          Mutable: true
+      LambdaConfig:
+        PreSignUp: !GetAtt PreSignUpFunction.Arn
+
+  UserPoolDomain:
+    Type: AWS::Cognito::UserPoolDomain
+    Properties:
+      UserPoolId: !Ref UserPool
+      Domain: !Ref DomainPrefix
+      ManagedLoginVersion: 2
+
+  GoogleIdentityProvider:
+    Type: AWS::Cognito::UserPoolIdentityProvider
+    Condition: HasGoogle
+    Properties:
+      UserPoolId: !Ref UserPool
+      ProviderName: Google
+      ProviderType: Google
+      ProviderDetails:
+        client_id: !Ref GoogleClientId
+        client_secret: !Ref GoogleClientSecret
+        authorize_scopes: openid email
+      AttributeMapping:
+        email: email
+        email_verified: email_verified
+
+  AppClient:
+    Type: AWS::Cognito::UserPoolClient
+    Properties:
+      UserPoolId: !Ref UserPool
+      ClientName: churning-mcp-server
+      GenerateSecret: true
+      AllowedOAuthFlowsUserPoolClient: true
+      AllowedOAuthFlows: [code]
+      AllowedOAuthScopes: [openid, email]
+      CallbackURLs:
+        - !Sub "https://${CallbackHost}/oauth/callback"
+      SupportedIdentityProviders: !If
+        - HasGoogle
+        - [COGNITO, !Ref GoogleIdentityProvider]
+        - [COGNITO]
+      ExplicitAuthFlows: [ALLOW_REFRESH_TOKEN_AUTH]
+      PreventUserExistenceErrors: ENABLED
+      EnableTokenRevocation: true
+
+  ManagedLoginStyle:
+    Type: AWS::Cognito::ManagedLoginBranding
+    Properties:
+      UserPoolId: !Ref UserPool
+      ClientId: !Ref AppClient
+      UseCognitoProvidedValues: true
+
+  PreSignUpRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal: {Service: lambda.amazonaws.com}
+            Action: sts:AssumeRole
+      ManagedPolicyArns:
+        - arn:aws:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole
+
+  # A separate policy breaks the pool -> function -> role -> pool dependency cycle.
+  PreSignUpPoolAccess:
+    Type: AWS::IAM::Policy
+    Properties:
+      PolicyName: link-federated-users
+      Roles: [!Ref PreSignUpRole]
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Action: [cognito-idp:ListUsers, cognito-idp:AdminLinkProviderForUser]
+            Resource: !GetAtt UserPool.Arn
+
+  PreSignUpInvoke:
+    Type: AWS::Lambda::Permission
+    Properties:
+      FunctionName: !Ref PreSignUpFunction
+      Action: lambda:InvokeFunction
+      Principal: cognito-idp.amazonaws.com
+      SourceArn: !GetAtt UserPool.Arn
+
+  PreSignUpFunction:
+    Type: AWS::Lambda::Function
+    Properties:
+      Description: Link Google sign-ins to existing email accounts with the same verified address
+      Runtime: python3.13
+      Handler: index.handler
+      Timeout: 5
+      MemorySize: 128
+      Role: !GetAtt PreSignUpRole.Arn
+      Environment:
+        Variables:
+          SIGNUPS_OPEN: !Ref SignUpsOpen
+      Code:
+        # Tested by tests/test_presignup.py, which runs this exact block.
+        ZipFile: |
+          import os
+
+          import boto3
+
+          cognito = boto3.client("cognito-idp")
+          PROVIDERS = {"google": "Google"}
+          CLOSED = "Sign-ups are closed right now. Please try again later."
+
+
+          def _attribute(user, name):
+              return next((a["Value"] for a in user.get("Attributes", []) if a["Name"] == name), None)
+
+
+          def _users_with_email(pool_id, email):
+              quoted = email.replace("\\", "\\\\").replace('"', '\\"')
+              return cognito.list_users(UserPoolId=pool_id, Filter=f'email = "{quoted}"', Limit=10)["Users"]
+
+
+          def handler(event, context):
+              attributes = event["request"]["userAttributes"]
+              email = (attributes.get("email") or "").strip().lower()
+              source = event["triggerSource"]
+              closed = os.environ.get("SIGNUPS_OPEN", "true") != "true" and source != "PreSignUp_AdminCreateUser"
+              if not email:
+                  if closed:
+                      raise Exception(CLOSED)
+                  return event
+              users = _users_with_email(event["userPoolId"], email)
+
+              if source == "PreSignUp_ExternalProvider":
+                  prefix, _, subject = event["userName"].partition("_")
+                  provider = PROVIDERS.get(prefix.lower())
+                  # Link only when both sides proved they own the address; an unverified email account could
+                  # otherwise capture a stranger's Google login and their portfolio.
+                  if provider is None or attributes.get("email_verified") != "true":
+                      if closed:
+                          raise Exception(CLOSED)
+                      return event
+                  native = [
+                      u for u in users
+                      if u.get("UserStatus") == "CONFIRMED" and _attribute(u, "email_verified") == "true"
+                  ]
+                  if native:
+                      cognito.admin_link_provider_for_user(
+                          UserPoolId=event["userPoolId"],
+                          DestinationUser={"ProviderName": "Cognito", "ProviderAttributeValue": native[0]["Username"]},
+                          SourceUser={
+                              "ProviderName": provider,
+                              "ProviderAttributeName": "Cognito_Subject",
+                              "ProviderAttributeValue": subject,
+                          },
+                      )
+                  elif closed:
+                      raise Exception(CLOSED)
+                  return event
+
+              if closed:
+                  raise Exception(CLOSED)
+
+              if source == "PreSignUp_SignUp" and any(u.get("UserStatus") == "EXTERNAL_PROVIDER" for u in users):
+                  # A password account here would be a second, empty portfolio. Linking only works into a
+                  # password account, so send them to the provider they already use.
+                  raise Exception("This email already signs in with Google. Choose Continue with Google instead.")
+              return event
+
+Outputs:
+  UserPoolId:
+    Value: !Ref UserPool
+    Description: COGNITO_USER_POOL_ID
+  AppClientId:
+    Value: !Ref AppClient
+    Description: COGNITO_CLIENT_ID (read the secret with DescribeUserPoolClient; it is not exported)
+  CognitoDomain:
+    Value: !Sub "https://${DomainPrefix}.auth.${AWS::Region}.amazoncognito.com"
+    Description: COGNITO_DOMAIN
+  GoogleRedirectUri:
+    Value: !Sub "https://${DomainPrefix}.auth.${AWS::Region}.amazoncognito.com/oauth2/idpresponse"
+    Description: Authorized redirect URI for the Google OAuth web client

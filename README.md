@@ -9,43 +9,42 @@ conversation. With one, the assistant checks your cards, opening dates, and fees
 first, so it won't suggest a card you already have and can point out missing
 eligibility details. It can't guarantee approval or bonuses.
 
-**MCP access is available upon request. General availability is coming soon after
-the beta period.** Ask the maintainer for a private connection link through the
-channel where you found this project. There's nothing to install: [Getting started](#getting-started)
-takes about five minutes. Never post your link or card details in public issues.
+Connect with the shared MCP URL and sign in with Google or email. You no longer need
+a personal invite URL. There's nothing to install: [Getting started](#getting-started)
+takes about five minutes. Never post card details in public issues.
 
 ## Getting started
 
 Five steps, about five minutes. Nothing to install.
 
-1. [Get your link](#1-get-your-link)
+1. [Get the connector URL](#1-get-the-connector-url)
 2. [Connect your app](#2-connect-your-app)
 3. [Check it works](#3-check-it-works)
 4. [Try a first command](#4-try-a-first-command)
 5. [Add your cards (optional)](#5-add-your-cards-optional)
 
-### 1. Get your link
+### 1. Get the connector URL
 
-Ask the maintainer for your private connection URL. It looks like
-`https://<host>/<your-secret>/mcp`. The secret in the middle is your password: anyone
-with the full URL can see and change your saved cards, so don't share or post it.
+Copy the shared URL from the [connection page](https://kumprj.github.io/public-mcp-churning-server/):
+`https://robbie-desktop.tailc8bd7b.ts.net/mcp`. Everyone uses the same URL; your
+Google or email sign-in determines which saved cards and points you can access.
 
 ### 2. Connect your app
 
-Paste the **whole URL** as a custom connector (some apps say "MCP server"). There's no
-separate sign-in: choose **No authentication** / **None** if asked.
+Paste the **whole URL** as a custom connector (some apps say "MCP server"). Choose
+**OAuth** or **Sign in** if asked. Your app opens a browser to sign in with Google or
+create an account with email and a password.
 
 | App | Plan | Where to paste the URL |
 | --- | --- | --- |
-| **Claude** (easiest) | Free plan includes 1 custom connector | iOS app, web, or desktop: **Customize → Connectors → Add custom connector**, paste, **Next**, leave **No Sign In**. |
-| Gemini | Free (US, 18+, **Keep Activity** on) | gemini.google.com: **Preferences → Skills → Connectors**, paste, accept. It then appears on iOS too. See [Gemini tip](#gemini-answers-from-my-email-instead). |
-| ChatGPT / Codex | Plus, Team, or Enterprise | chatgpt.com: **Settings → Connectors / Developer Mode → Add custom MCP server**, paste, authentication **None**. Works on mobile after that. |
-| Perplexity | Pro, Max, or Enterprise | Web or desktop: **Account Settings → Connectors → Add Connector**, paste. |
-| Muse | Free with a Meta account | **Settings → Connectors**, or ask Muse in chat to build it ([message to send](#muse-setup-message)). Enter only the secret part of the URL on the credentials page. |
-| Other MCP apps | Your own AI provider key | Apps such as ChatMCP or Joey MCP Client: add the URL as a Streamable HTTP server. |
+| **Claude** (verified) | Free plan includes 1 custom connector | **Customize → Connectors → Add custom connector**. Choose **Sign in now** and **Use Claude's published identity**. |
+| Gemini | Personal US account, 18+, History on | gemini.google.com: **Settings → Connected Apps → Add a custom app**. See [Gemini tip](#gemini-answers-from-my-email-instead). |
+| ChatGPT | Pro (read/fetch); Business or Enterprise/Edu (full MCP) | On the web: **Plugins → Add custom MCP server**, then choose OAuth. |
+| Perplexity | Pro, Max, or Enterprise | Add a remote MCP connector with OAuth; on Mac: **Plugins → Add custom → Connector → Add MCP connector**. |
+| Other MCP apps | Varies | Add the URL as a remote Streamable HTTP MCP server and sign in when prompted. |
 
-This reflects November 2026; menus change, so check the app's help pages if a step
-doesn't match.
+Claude sign-in has been tested. ChatGPT, Gemini, and Perplexity sign-in still need
+live verification. Menus change, so check the app's help pages if a step doesn't match.
 
 ### 3. Check it works
 
@@ -108,7 +107,7 @@ needs them.
 
 ## What to ask
 
-Cards and balances stay with your link across conversations. Goals, spending, and which
+Cards and balances stay with your account across conversations. Goals, spending, and which
 benefits you use aren't saved, so mention them when asked.
 
 | Ask | What you get |
@@ -146,14 +145,15 @@ extension under **Settings → Extensions** if you don't need it.
 Apps cache the tool list. Remove and re-add the connector, or start a new chat, after
 the maintainer announces an update.
 
-#### Lost or leaked link
+#### Lost or leaked legacy link
 
-Ask the maintainer for a new one. Your saved cards and balances carry over; the old link
-stops working.
+If you previously received a secret link, ask the maintainer to rotate it. Your saved
+cards and balances carry over. New users can use the shared URL and sign in instead.
 
-#### Muse setup message
+#### Muse and legacy secret links
 
-To have Muse build the connector, send this with your URL filled in:
+Muse has not been verified with OAuth sign-in. It can still use an existing secret link.
+To have Muse build that connector, send this with your legacy URL filled in:
 
 > Build a custom connector for Churning using the remote MCP server at
 > `<your connection URL>`. This URL is publicly hosted over the internet via Tailscale
@@ -169,10 +169,10 @@ When the credentials page asks, enter only the secret part of the URL.
 
 | Tool | Purpose |
 | --- | --- |
-| `get_portfolio` | Reads this link's cards. |
+| `get_portfolio` | Reads this connection's cards. |
 | `add_portfolio_card` | Saves a card the user supplies. A matching issuer, product, and opening date (case-insensitive) returns the existing card unchanged. Saves are serialized per owner and commit one card at a time. |
 | `update_portfolio_card` | Updates fields (annual fee, notes, opening date estimate, closure date) on an existing card. |
-| `get_point_balances` | Reads this link's points totals and their dates. |
+| `get_point_balances` | Reads this connection's points totals and their dates. |
 | `set_point_balance` | Replaces one program's total; rejected if a newer-dated balance exists. |
 | `list_point_programs` | Lists supported program codes. |
 | `lookup_card_details` | Standard details, annual fees and fee history, business status, and 5/24 reporting for ~95 cards. |
@@ -199,22 +199,22 @@ for migrations, ingestion, and embeddings; this adapter doesn't populate the dat
 ```bash
 uv sync --extra backend
 cp .env.example .env
-uv run --no-sync python -c "import secrets; print(secrets.token_urlsafe(32))"  # one per user
 ```
 
-Fill in `.env`:
+Fill in `.env` with the host and backend settings, then [configure OAuth sign-in](#oauth-sign-in):
 
 ```dotenv
-MCP_SECRET_SLUGS='{"user-one":"<generated-secret>","user-two":"<another-generated-secret>"}'
 FUNNEL_HOST=your-host.example.ts.net
 PORT=8000
 CHURNING_OWNER=public-unused
+# Set COGNITO_DOMAIN, COGNITO_USER_POOL_ID, COGNITO_CLIENT_ID,
+# and COGNITO_CLIENT_SECRET after deploying the Cognito stack.
 ```
 
 | Setting | Purpose |
 | --- | --- |
-| `MCP_SECRET_SLUGS` | JSON map of stable owner keys to unique secrets (URL-safe, 32-128 characters). Overrides `MCP_SECRET_SLUG`. |
-| `MCP_SECRET_SLUG` | Legacy single link, using owner key `single`. |
+| `MCP_SECRET_SLUGS` | Optional legacy links: JSON map of stable owner keys to unique secrets (URL-safe, 32-128 characters). Overrides `MCP_SECRET_SLUG`. |
+| `MCP_SECRET_SLUG` | Optional legacy single link, using owner key `single`. |
 | `FUNNEL_HOST` | Public hostname, no scheme, port, or path. Used for host and origin validation. |
 | `PORT` | Local port, default `8000`. |
 | `DATABASE_URL` | Backend PostgreSQL connection string. |
@@ -222,9 +222,9 @@ CHURNING_OWNER=public-unused
 | `OLLAMA_HOST`, `EMBED_MODEL` | Backend embedding service and the model matching the research index. |
 | `MCP_PORTFOLIO_OWNERS` | Legacy, normally `[]`. Every link has portfolio access; listed keys must exist. |
 
-The database role needs SELECT on research tables and `programs`; SELECT and INSERT
-on `cards` plus USAGE on its ID sequence; and SELECT, INSERT, and UPDATE on
-`point_balances`. Research tools use read-only connections.
+Give the server its own least-privilege database role with `bash scripts/create-db-role.sh`
+(details under [Running it publicly](#running-it-publicly)). Research tools use read-only
+connections.
 
 Run the service from the directory containing `.env`. It binds to `127.0.0.1`; expose
 it with Tailscale Funnel from a second terminal:
@@ -239,8 +239,10 @@ An unauthenticated health probe is available at `GET /health` (returning `{"stat
 for load balancers, container watchdogs, and tunnel monitoring without requiring a secret URL.
 
 See the [Tailscale Funnel docs](https://tailscale.com/docs/reference/tailscale-cli/funnel)
-for setup. Each user's URL is `https://<FUNNEL_HOST>/<secret>/mcp`. There's no OAuth.
-After server changes, restart and have users reconnect to refresh tools and prompts.
+for setup. With OAuth configured, everyone connects to `https://<FUNNEL_HOST>/mcp`
+and signs in to their own account. Existing secret links can still use
+`https://<FUNNEL_HOST>/<secret>/mcp`. After server changes, restart and have users
+reconnect to refresh tools and prompts.
 
 | Task | How |
 | --- | --- |
@@ -249,10 +251,100 @@ After server changes, restart and have users reconnect to refresh tools and prom
 | Stop Funnel | `tailscale funnel --https=443 off` |
 | Test, lint, build | `uv run pytest -q`, `uv run ruff check .`, `uv run ruff format --check .`, `uv build` |
 
+### OAuth sign-in
+
+Runs alongside any existing secret links. This server is the OAuth authorization server
+for `https://<FUNNEL_HOST>/mcp` (with dynamic client registration, which chat apps need)
+and delegates the login itself to an Amazon Cognito user pool. Google sign-in is a
+federated identity provider inside that pool, next to Cognito's own email and password.
+
+`infra/cognito.yaml` is the whole AWS side as one CloudFormation stack: the user pool
+(Essentials tier, email as username), managed login domain, Google identity provider, the
+confidential app client, and a pre-signup Lambda that links accounts (below).
+
+1. Deploy it with `CallbackHost` set to your `FUNNEL_HOST` (leave the Google parameters empty
+   at first): `aws cloudformation deploy --template-file infra/cognito.yaml --stack-name
+   churning-mcp-auth --capabilities CAPABILITY_IAM --parameter-overrides CallbackHost=<host>`.
+2. In Google Cloud's Auth Platform, create a **Web application** OAuth client whose redirect
+   URI is the stack's `GoogleRedirectUri` output, then update the stack with
+   `GoogleClientId` and `GoogleClientSecret`.
+3. Set `COGNITO_DOMAIN`, `COGNITO_USER_POOL_ID`, and `COGNITO_CLIENT_ID` from the stack outputs,
+   and `COGNITO_CLIENT_SECRET` from `aws cognito-idp describe-user-pool-client`. Then create the
+   auth schema and restart: `uv run --no-sync public-mcp-migrate`.
+
+**Account linking.** When someone signs in with Google and a confirmed email/password account
+has the same address, the Lambda links them so both logins reach one portfolio. It links only
+when both emails are verified, so an unverified sign-up can't capture someone else's Google
+login. The first Google login after a link fails inside Cognito; the server retries it once
+automatically. A new email/password sign-up for an address that already uses Google is
+refused with a prompt to continue with Google, since Cognito can only link into a password
+account.
+
+Each Cognito user gets an opaque owner key (`oauth-<hex>`) in `public_mcp_auth.users`; email
+is stored for support only. To give an existing secret-link user their saved cards after
+they sign in, run `bash scripts/link-portfolio.sh` from the repo root on the server (it sets that row's `owner` to
+their secret-link key after safety checks). Chat apps may register only
+the redirect URIs in `OAUTH_REDIRECT_URIS` (default: Claude, ChatGPT's stable and per-connection callbacks, Perplexity, and Gemini's per-user callbacks; a trailing `*` matches a safe suffix) or loopback
+addresses. Claude can also skip registration with its published identity (a Client ID
+Metadata Document): the server fetches the document only from `OAUTH_CLIENT_METADATA_HOSTS`
+(default `claude.ai`, `claude.com`), accepts public clients only, and keeps the same
+redirect allowlist. The database role also needs CREATE on the database for the migration (or run
+it as an owner role), then SELECT, INSERT, UPDATE, and DELETE on `public_mcp_auth` tables.
+
+### Registered-client alarms
+
+The OAuth server publishes the current registered-client count to CloudWatch on startup
+and after each registration (`ChurningMCP / RegisteredClients`, in `us-east-1`). Its AWS
+credentials need `cloudwatch:PutMetricData` for that namespace. Publishing failures are
+logged without interrupting sign-in. Restart the desktop server after deploying this
+change so CloudWatch receives the initial count.
+
+Two CloudWatch alarms are configured in `us-east-1`: 4,000 clients sends a warning to
+the `churning-mcp-warnings` Slack channel, and the 5,000-client limit sends an alert
+to `churning-mcp-alerts`. Amazon Q Developer in chat applications connects each alarm's
+SNS topic to its Slack channel. The alarms stay in `INSUFFICIENT_DATA` until the server
+publishes its first count. These alerts provide advance notice; registered clients are
+not automatically removed.
+
+## Running it publicly
+
+With sign-in open to anyone, the server runs on your own machine for strangers, so it
+limits what any one caller can do:
+
+| Protection | Default | Change with |
+| --- | --- | --- |
+| Requests per IP, any route | 240/minute | `limits.HTTP_RULES` |
+| `/register` per IP / overall | 10/hour / 500/day | `limits.HTTP_RULES`, `GLOBAL_RULES` |
+| `/authorize`, callback, `/token` per IP | 30, 30, 60 per 10 minutes | `limits.HTTP_RULES` |
+| Tool calls per account | 30/minute, 1,000/day | `TOOL_CALLS_PER_MINUTE`, `TOOL_CALLS_PER_DAY` |
+| Research calls running at once | 4 | `CONCURRENT_RESEARCH_CALLS` |
+| Cards per portfolio, note length | 100, 2,000 characters | `server.MAX_CARDS_PER_OWNER`, `MAX_NOTES_LENGTH` |
+| Registered clients, logins in progress | 5,000, 2,000 | `auth.MAX_REGISTERED_CLIENTS`, `MAX_PENDING_LOGINS` |
+
+Over a limit, HTTP callers get `429` with `Retry-After`, and tools return a short message
+the assistant can relay. Per-IP limits use the rightmost `X-Forwarded-For` entry, trusted
+only from a loopback peer (Tailscale Funnel's local proxy). Counters live in memory and
+reset on restart.
+
+Admin scripts (run from the repo root on the server, Git Bash works):
+
+| Script | What it does |
+| --- | --- |
+| `bash scripts/create-db-role.sh [--rotate]` | Creates a `public_mcp` role: read-only on backend tables except personal ones (transactions, inquiries, imports, digests, pipeline jobs), insert/update on `cards` and `point_balances`, owner of `public_mcp_auth`, 15s statement timeout, 20 connections. Verifies it, then points `.env` at it. Re-run after backend migrations add research tables. |
+| `bash scripts/user-access.sh list` | Signed-in accounts and their status. |
+| `bash scripts/user-access.sh disable <email>` / `enable <email>` | Blocks one person now: refuses sign-in and revokes their tokens (and disables them in Cognito when the AWS CLI is set up). Data is kept. |
+| `bash scripts/user-access.sh signups close` / `open` | Flips the stack's `SignUpsOpen` parameter; closed refuses new accounts but still lets a Google login link to an existing email account. |
+| `bash scripts/link-portfolio.sh [email] [name]` | Points a sign-in at an existing secret-link portfolio. |
+
+Email sign-ups use Cognito's built-in sender, capped at about 50 verification emails a
+day; moving to Amazon SES (which needs a domain you own) lifts that. Google sign-ups aren't
+affected.
+
 ## Access and data isolation
 
-Each map key becomes the stored owner for that link's cards and balances. Ownership
-is fixed server-side; no tool accepts an owner. The assistant is told never to use
+Each map key becomes the stored owner for that link's cards and balances; signed-in users
+get the owner key mapped to their Cognito account. Ownership is fixed server-side from the
+URL or bearer token; no tool accepts an owner. The assistant is told never to use
 keys or secrets as names.
 
 A URL is a bearer credential: anyone with it can read and add that owner's cards and
@@ -270,8 +362,12 @@ and the `build-and-test` check must pass on a branch up to date with `main`. Dir
 pushes, force pushes, and deletion are blocked. No reviewer approval is required.
 
 CI builds the wheel and sdist, installs the wheel, and runs the unit tests with the
-backend and database mocked. It needs no secrets. Database permissions and tunnel
-connectivity need separate checks after deployment.
+backend and database mocked. It needs no secrets. Changes to `infra/cognito.yaml`
+deploy to the existing `churning-mcp-auth` stack after merging to `main`; the deploy
+workflow uses GitHub OIDC and retains the stack's existing parameters, including the
+Google client secret. It does not restart the desktop server, migrate the database,
+or deploy code and the public webpage. Database permissions and tunnel connectivity
+need separate checks after deployment.
 
 ```text
 src/public_mcp/      # Package: HTTP service, tools, and starter prompts
