@@ -236,14 +236,46 @@ def test_revocation_retires_both_tokens(client, cognito_tokens, portfolio_owners
     assert client.post("/token", data=refresh).status_code == 400
 
 
+GEMINI = "https://oauth-redirect.googleusercontent.com"
+
+
 @pytest.mark.parametrize(
     "redirect_uri",
-    ["https://evil.example/callback", "https://claude.ai.evil.example/api/mcp/auth_callback", "http://claude.ai/x"],
+    [
+        "https://evil.example/callback",
+        "https://claude.ai.evil.example/api/mcp/auth_callback",
+        "http://claude.ai/x",
+        GEMINI + "/r/user_bound_custom-mcp-",  # wildcard needs a tail
+        GEMINI + "/r/user_bound_custom-mcp-abc/../evil",
+        GEMINI + "/r/user_bound_custom-mcp-abc?next=https://evil.example",
+        GEMINI + "/r/someone_elses_project",
+    ],
 )
 def test_registration_rejects_unlisted_redirects(client, redirect_uri):
     response = register(client, redirect_uri)
     assert response.status_code == 400
     assert response.json()["error"] == "invalid_redirect_uri"
+
+
+@pytest.mark.parametrize(
+    "redirect_uri",
+    [
+        "https://chatgpt.com/connector_platform_oauth_redirect",
+        "https://www.perplexity.ai/rest/connections/oauth_callback",
+        "https://enterprise.perplexity.ai/rest/connections/oauth_callback",
+        GEMINI + "/r/user_bound_custom-mcp-1c0d36c88983d5e09b17fcee",
+        GEMINI + "/r/user_bound_custom-mcp-1234567890-mcp_example_com",
+    ],
+)
+def test_registration_allows_other_chat_apps(client, redirect_uri):
+    assert register(client, redirect_uri).status_code == 201
+
+
+@pytest.mark.parametrize("uris", ['["https://*"]', '["https://host*"]', '["https://host/*"]'])
+def test_redirect_wildcards_need_a_path(monkeypatch, uris):
+    monkeypatch.setenv("OAUTH_REDIRECT_URIS", uris)
+    with pytest.raises(ValueError, match="wildcards"):
+        auth.allowed_redirect_uris()
 
 
 def test_registration_allows_loopback(client):

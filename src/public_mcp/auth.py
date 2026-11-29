@@ -57,12 +57,17 @@ MAX_REGISTERED_CLIENTS = 5_000
 MAX_PENDING_LOGINS = 2_000
 
 # Dynamic registration is open, so redirect URIs are allowlisted: an authorization code can only
-# ever be delivered to a known chat app or to a loopback address on the user's own machine.
+# ever be delivered to a known chat app or to a loopback address on the user's own machine. An entry ending in
+# "*" matches that prefix followed by letters, digits, "_" or "-" only (Gemini binds its callback to each user).
 DEFAULT_REDIRECT_URIS = (
     "https://claude.ai/api/mcp/auth_callback",
     "https://claude.com/api/mcp/auth_callback",
     "https://chatgpt.com/connector_platform_oauth_redirect",
+    "https://www.perplexity.ai/rest/connections/oauth_callback",
+    "https://enterprise.perplexity.ai/rest/connections/oauth_callback",
+    "https://oauth-redirect.googleusercontent.com/r/user_bound_custom-mcp-*",
 )
+_WILDCARD_TAIL = re.compile(r"[A-Za-z0-9_-]{1,200}")
 _LOOPBACK_HOSTS = {"localhost", "127.0.0.1", "::1"}
 
 # Client ID Metadata Documents (Claude's "published identity"): a client_id that is an https URL names a JSON
@@ -114,12 +119,17 @@ def allowed_redirect_uris() -> frozenset[str]:
         raise ValueError("OAUTH_REDIRECT_URIS must be a JSON list of https URLs") from None
     if not isinstance(uris, list) or not all(isinstance(u, str) and u.startswith("https://") for u in uris):
         raise ValueError("OAUTH_REDIRECT_URIS must be a JSON list of https URLs")
+    if any(u.endswith("*") and len(urlsplit(u[:-1]).path) < 2 for u in uris):
+        raise ValueError("OAUTH_REDIRECT_URIS wildcards must follow a host and path, like https://host/path-*")
     return frozenset(uris)
 
 
 def is_allowed_redirect(uri: str, allowed: frozenset[str]) -> bool:
     if uri in allowed:
         return True
+    for entry in allowed:
+        if entry.endswith("*") and uri.startswith(entry[:-1]) and _WILDCARD_TAIL.fullmatch(uri[len(entry) - 1 :]):
+            return True
     parts = urlsplit(uri)
     # RFC 8252 §7.3: native clients listen on an arbitrary loopback port.
     return parts.scheme == "http" and parts.hostname in _LOOPBACK_HOSTS and not parts.username

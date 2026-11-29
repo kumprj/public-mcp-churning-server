@@ -282,7 +282,7 @@ Each Cognito user gets an opaque owner key (`oauth-<hex>`) in `public_mcp_auth.u
 is stored for support only. To give an existing secret-link user their saved cards after
 they sign in, run `bash scripts/link-portfolio.sh` from the repo root on the server (it sets that row's `owner` to
 their secret-link key after safety checks). Chat apps may register only
-the redirect URIs in `OAUTH_REDIRECT_URIS` (default: Claude and ChatGPT) or loopback
+the redirect URIs in `OAUTH_REDIRECT_URIS` (default: Claude, ChatGPT, Perplexity, and Gemini's per-user callbacks; a trailing `*` matches a safe suffix) or loopback
 addresses. Claude can also skip registration with its published identity (a Client ID
 Metadata Document): the server fetches the document only from `OAUTH_CLIENT_METADATA_HOSTS`
 (default `claude.ai`, `claude.com`), accepts public clients only, and keeps the same
