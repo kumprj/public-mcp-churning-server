@@ -23,6 +23,13 @@ Parameters:
     Default: ""
     NoEcho: true
     Description: Google OAuth web client secret
+  SignUpsOpen:
+    Type: String
+    Default: "true"
+    AllowedValues: ["true", "false"]
+    Description: >-
+      Kill switch. "false" refuses new accounts (email and Google); existing users still sign in, and a Google
+      login can still link to an existing email account.
 
 Conditions:
   HasGoogle: !Not [!Equals [!Ref GoogleClientId, ""]]
@@ -149,13 +156,19 @@ Resources:
       Timeout: 5
       MemorySize: 128
       Role: !GetAtt PreSignUpRole.Arn
+      Environment:
+        Variables:
+          SIGNUPS_OPEN: !Ref SignUpsOpen
       Code:
         # Tested by tests/test_presignup.py, which runs this exact block.
         ZipFile: |
+          import os
+
           import boto3
 
           cognito = boto3.client("cognito-idp")
           PROVIDERS = {"google": "Google"}
+          CLOSED = "Sign-ups are closed right now. Please try again later."
 
 
           def _attribute(user, name):
@@ -171,7 +184,10 @@ Resources:
               attributes = event["request"]["userAttributes"]
               email = (attributes.get("email") or "").strip().lower()
               source = event["triggerSource"]
+              closed = os.environ.get("SIGNUPS_OPEN", "true") != "true" and source != "PreSignUp_AdminCreateUser"
               if not email:
+                  if closed:
+                      raise Exception(CLOSED)
                   return event
               users = _users_with_email(event["userPoolId"], email)
 
@@ -181,6 +197,8 @@ Resources:
                   # Link only when both sides proved they own the address; an unverified email account could
                   # otherwise capture a stranger's Google login and their portfolio.
                   if provider is None or attributes.get("email_verified") != "true":
+                      if closed:
+                          raise Exception(CLOSED)
                       return event
                   native = [
                       u for u in users
@@ -196,7 +214,12 @@ Resources:
                               "ProviderAttributeValue": subject,
                           },
                       )
+                  elif closed:
+                      raise Exception(CLOSED)
                   return event
+
+              if closed:
+                  raise Exception(CLOSED)
 
               if source == "PreSignUp_SignUp" and any(u.get("UserStatus") == "EXTERNAL_PROVIDER" for u in users):
                   # A password account here would be a second, empty portfolio. Linking only works into a

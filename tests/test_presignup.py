@@ -123,3 +123,37 @@ def test_password_signup_allowed_otherwise(run):
 def test_email_filter_is_quoted(run):
     _, fake = run([], event("PreSignUp_SignUp", "x", email='a"b\\c@example.com'))
     assert fake.filters == ['email = "a\\"b\\\\c@example.com"']
+
+
+@pytest.fixture
+def closed(monkeypatch):
+    monkeypatch.setenv("SIGNUPS_OPEN", "false")
+
+
+def test_closed_signups_refuse_new_password_accounts(run, closed):
+    with pytest.raises(Exception, match="Sign-ups are closed"):
+        run([], event("PreSignUp_SignUp", "new-uuid"))
+
+
+def test_closed_signups_refuse_new_google_accounts(run, closed):
+    with pytest.raises(Exception, match="Sign-ups are closed"):
+        run([], event("PreSignUp_ExternalProvider", "google_1"))
+    with pytest.raises(Exception, match="Sign-ups are closed"):
+        run([user("native-uuid", "CONFIRMED")], event("PreSignUp_ExternalProvider", "google_1", verified="false"))
+
+
+def test_closed_signups_still_link_existing_accounts(run, closed):
+    google = event("PreSignUp_ExternalProvider", "google_1")
+    result, fake = run([user("native-uuid", "CONFIRMED")], google)
+    assert result is google and len(fake.links) == 1
+
+
+def test_closed_signups_allow_admin_created_users(run, closed):
+    admin = event("PreSignUp_AdminCreateUser", "new-uuid")
+    assert run([], admin)[0] is admin
+
+
+def test_signups_open_by_default(run, monkeypatch):
+    monkeypatch.delenv("SIGNUPS_OPEN", raising=False)
+    signup = event("PreSignUp_SignUp", "new-uuid")
+    assert run([], signup)[0] is signup

@@ -17,10 +17,11 @@ from mcp.server.mcpserver.exceptions import ToolError
 from mcp.server.transport_security import TransportSecuritySettings
 from mcp.types import ToolAnnotations
 from starlette.applications import Starlette
+from starlette.middleware import Middleware
 from starlette.responses import JSONResponse
 from starlette.routing import Mount, Route
 
-from public_mcp import auth
+from public_mcp import auth, limits
 from public_mcp.onboarding import register_starter_prompts
 
 
@@ -46,6 +47,11 @@ def _cards_backend():
     from churning_mcp import cards
 
     return cards
+
+
+# Storage caps per owner, so an open sign-up can't fill the host's disk.
+MAX_CARDS_PER_OWNER = 100
+MAX_NOTES_LENGTH = 2_000
 
 
 def _validate_annual_fee(annual_fee: Decimal) -> None:
@@ -232,6 +238,11 @@ def add_card_tool(owner):
                 ).fetchone()
                 if existing:
                     return {"status": "already_exists", "card": existing}
+                row = conn.execute("SELECT count(*) AS n FROM cards WHERE owner = %s", (owner,)).fetchone()
+                if row and row["n"] >= MAX_CARDS_PER_OWNER:
+                    raise ToolError(
+                        f"A portfolio can hold up to {MAX_CARDS_PER_OWNER} cards. Close or remove one first."
+                    )
                 card = conn.execute(
                     "INSERT INTO cards (owner, issuer, product, opened_on, annual_fee, "
                     "is_business, counts_toward_524) VALUES (%s, %s, %s, %s, %s, %s, %s) "
@@ -270,6 +281,8 @@ def update_card_tool(owner):
         """
         if card_id <= 0:
             raise ToolError("Provide a valid positive card ID.")
+        if notes is not None and len(notes) > MAX_NOTES_LENGTH:
+            raise ToolError(f"Keep notes under {MAX_NOTES_LENGTH:,} characters.")
         if annual_fee is not None:
             _validate_annual_fee(annual_fee)
         if opened_on is not None and opened_on > date.today():
@@ -304,19 +317,27 @@ WRITE = ToolAnnotations(readOnlyHint=False, destructiveHint=False, idempotentHin
 OVERWRITE = ToolAnnotations(readOnlyHint=False, destructiveHint=True, idempotentHint=True, openWorldHint=False)
 
 
-def _build_server(source, owner, **settings) -> MCPServer:
-    """One registry: shared research tools plus owner-scoped tools bound to `owner` (a name or resolver)."""
+def _build_server(source, owner, tool_limits: limits.ToolLimits, **settings) -> MCPServer:
+    """One registry: shared research tools plus owner-scoped tools bound to `owner` (a name or resolver).
+
+    Every tool counts against the owner's quota; research tools also take a slot from the host-wide cap.
+    """
+    current_owner = _owner_getter(owner)
     mcp = MCPServer("Churning", instructions=assistant_instructions(), **settings)
     register_starter_prompts(mcp)
+
+    def add(fn, annotations, research=False):
+        mcp.add_tool(tool_limits.wrap(fn, current_owner, research=research), annotations=annotations)
+
     for name in PUBLIC_TOOLS:
-        mcp.add_tool(getattr(source, name), annotations=source.READ_ONLY)
-    mcp.add_tool(portfolio_tool(owner), annotations=source.READ_ONLY)
+        add(getattr(source, name), source.READ_ONLY, research=True)
+    add(portfolio_tool(owner), source.READ_ONLY)
     programs, read_balances, save_balance = balance_tools(owner)
-    mcp.add_tool(programs, annotations=source.READ_ONLY)
-    mcp.add_tool(read_balances, annotations=source.READ_ONLY)
-    mcp.add_tool(save_balance, annotations=OVERWRITE)
-    mcp.add_tool(add_card_tool(owner), annotations=WRITE)
-    mcp.add_tool(update_card_tool(owner), annotations=OVERWRITE)
+    add(programs, source.READ_ONLY)
+    add(read_balances, source.READ_ONLY)
+    add(save_balance, OVERWRITE)
+    add(add_card_tool(owner), WRITE)
+    add(update_card_tool(owner), OVERWRITE)
     return mcp
 
 
@@ -324,7 +345,9 @@ def _auth_store():
     return auth.PostgresAuthStore(lambda: _database_backend().connect(read_only=False))
 
 
-def _oauth_server(source, provider: auth.CognitoOAuthProvider, base_url: str) -> tuple[MCPServer, Route]:
+def _oauth_server(
+    source, provider: auth.CognitoOAuthProvider, base_url: str, tool_limits: limits.ToolLimits
+) -> tuple[MCPServer, Route]:
     """The signed-in registry, plus the metadata route that replaces the SDK's to advertise metadata documents."""
     settings = AuthSettings(
         issuer_url=base_url,
@@ -336,12 +359,12 @@ def _oauth_server(source, provider: auth.CognitoOAuthProvider, base_url: str) ->
         ),
         revocation_options=RevocationOptions(enabled=True),
     )
-    mcp = _build_server(source, auth.signed_in_owner, auth=settings, auth_server_provider=provider)
+    mcp = _build_server(source, auth.signed_in_owner, tool_limits, auth=settings, auth_server_provider=provider)
     mcp.custom_route(auth.CALLBACK_PATH, methods=["GET"])(provider.handle_callback)
     return mcp, auth.metadata_route(settings)
 
 
-def create_app(slug=None, funnel_host=None, port=None, oauth_provider=None):
+def create_app(slug=None, funnel_host=None, port=None, oauth_provider=None, tool_limits=None):
     load_dotenv(Path.cwd() / ".env")
     source = _research_backend()
     funnel_host = funnel_host or os.environ.get("FUNNEL_HOST", "")
@@ -398,11 +421,12 @@ def create_app(slug=None, funnel_host=None, port=None, oauth_provider=None):
         return mcp.streamable_http_app(stateless_http=True, json_response=True, transport_security=security)
 
     # Separate registries prevent personal tools from appearing on other links.
-    links = [(secret, http_app(_build_server(source, owner))) for owner, secret in secrets.items()]
+    tool_limits = tool_limits or limits.ToolLimits.from_env()
+    links = [(secret, http_app(_build_server(source, owner, tool_limits))) for owner, secret in secrets.items()]
     # Signed-in users share one registry; each call resolves its owner from the bearer token.
     signed_in, metadata = None, None
     if oauth_provider:
-        oauth_mcp, metadata = _oauth_server(source, oauth_provider, base_url)
+        oauth_mcp, metadata = _oauth_server(source, oauth_provider, base_url, tool_limits)
         signed_in = http_app(oauth_mcp)
     apps = [child for _, child in links] + ([signed_in] if signed_in else [])
 
@@ -427,6 +451,8 @@ def create_app(slug=None, funnel_host=None, port=None, oauth_provider=None):
     return Starlette(
         routes=routes,
         lifespan=lifespan,
+        # Outermost, so floods are refused before any routing, auth, or database work.
+        middleware=[Middleware(limits.HttpRateLimits)],
     )
 
 

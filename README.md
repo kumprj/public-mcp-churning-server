@@ -222,9 +222,9 @@ CHURNING_OWNER=public-unused
 | `OLLAMA_HOST`, `EMBED_MODEL` | Backend embedding service and the model matching the research index. |
 | `MCP_PORTFOLIO_OWNERS` | Legacy, normally `[]`. Every link has portfolio access; listed keys must exist. |
 
-The database role needs SELECT on research tables and `programs`; SELECT and INSERT
-on `cards` plus USAGE on its ID sequence; and SELECT, INSERT, and UPDATE on
-`point_balances`. Research tools use read-only connections.
+Give the server its own least-privilege database role with `bash scripts/create-db-role.sh`
+(details under [Running it publicly](#running-it-publicly)). Research tools use read-only
+connections.
 
 Run the service from the directory containing `.env`. It binds to `127.0.0.1`; expose
 it with Tailscale Funnel from a second terminal:
@@ -288,6 +288,40 @@ Metadata Document): the server fetches the document only from `OAUTH_CLIENT_META
 (default `claude.ai`, `claude.com`), accepts public clients only, and keeps the same
 redirect allowlist. The database role also needs CREATE on the database for the migration (or run
 it as an owner role), then SELECT, INSERT, UPDATE, and DELETE on `public_mcp_auth` tables.
+
+## Running it publicly
+
+With sign-in open to anyone, the server runs on your own machine for strangers, so it
+limits what any one caller can do:
+
+| Protection | Default | Change with |
+| --- | --- | --- |
+| Requests per IP, any route | 240/minute | `limits.HTTP_RULES` |
+| `/register` per IP / overall | 10/hour / 500/day | `limits.HTTP_RULES`, `GLOBAL_RULES` |
+| `/authorize`, callback, `/token` per IP | 30, 30, 60 per 10 minutes | `limits.HTTP_RULES` |
+| Tool calls per account | 30/minute, 1,000/day | `TOOL_CALLS_PER_MINUTE`, `TOOL_CALLS_PER_DAY` |
+| Research calls running at once | 4 | `CONCURRENT_RESEARCH_CALLS` |
+| Cards per portfolio, note length | 100, 2,000 characters | `server.MAX_CARDS_PER_OWNER`, `MAX_NOTES_LENGTH` |
+| Registered clients, logins in progress | 5,000, 2,000 | `auth.MAX_REGISTERED_CLIENTS`, `MAX_PENDING_LOGINS` |
+
+Over a limit, HTTP callers get `429` with `Retry-After`, and tools return a short message
+the assistant can relay. Per-IP limits use the rightmost `X-Forwarded-For` entry, trusted
+only from a loopback peer (Tailscale Funnel's local proxy). Counters live in memory and
+reset on restart.
+
+Admin scripts (run from the repo root on the server, Git Bash works):
+
+| Script | What it does |
+| --- | --- |
+| `bash scripts/create-db-role.sh [--rotate]` | Creates a `public_mcp` role: read-only on backend tables except personal ones (transactions, inquiries, imports, digests, pipeline jobs), insert/update on `cards` and `point_balances`, owner of `public_mcp_auth`, 15s statement timeout, 20 connections. Verifies it, then points `.env` at it. Re-run after backend migrations add research tables. |
+| `bash scripts/user-access.sh list` | Signed-in accounts and their status. |
+| `bash scripts/user-access.sh disable <email>` / `enable <email>` | Blocks one person now: refuses sign-in and revokes their tokens (and disables them in Cognito when the AWS CLI is set up). Data is kept. |
+| `bash scripts/user-access.sh signups close` / `open` | Flips the stack's `SignUpsOpen` parameter; closed refuses new accounts but still lets a Google login link to an existing email account. |
+| `bash scripts/link-portfolio.sh [email] [name]` | Points a sign-in at an existing secret-link portfolio. |
+
+Email sign-ups use Cognito's built-in sender, capped at about 50 verification emails a
+day; moving to Amazon SES (which needs a domain you own) lifts that. Google sign-ups aren't
+affected.
 
 ## Access and data isolation
 

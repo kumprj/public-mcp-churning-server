@@ -28,7 +28,7 @@ CHALLENGE = base64.urlsafe_b64encode(hashlib.sha256(VERIFIER.encode()).digest())
 
 class MemoryStore:
     def __init__(self):
-        self.records, self.users = {}, {}
+        self.records, self.users, self.disabled = {}, {}, set()
 
     def put(self, kind, key, data, expires_at):
         self.records[kind, key] = (json.loads(json.dumps(data)), expires_at)
@@ -42,8 +42,11 @@ class MemoryStore:
         self.records.pop((kind, key), None)
         return data
 
+    def count(self, kind):
+        return sum(1 for (k, key) in self.records if k == kind and self.get(k, key) is not None)
+
     def upsert_user(self, cognito_sub, email):
-        return self.users.setdefault(cognito_sub, f"oauth-{len(self.users)}")
+        return self.users.setdefault(cognito_sub, f"oauth-{len(self.users)}"), cognito_sub in self.disabled
 
 
 def id_token(**overrides):
@@ -490,3 +493,27 @@ def test_metadata_hosts_config(monkeypatch):
     monkeypatch.setenv("OAUTH_CLIENT_METADATA_HOSTS", '["Claude.AI/x"]')
     with pytest.raises(ValueError):
         auth.client_metadata_hosts()
+
+
+def test_disabled_users_cannot_sign_in(client, store, cognito_tokens):
+    client_id = register(client).json()["client_id"]
+    store.disabled.add("sub-alice")
+    returned = sign_in(client, cognito_tokens, client_id)
+    assert returned["error"] == ["access_denied"]
+    assert "code" not in returned
+
+
+def test_registration_closes_at_the_client_ceiling(client, store, monkeypatch):
+    monkeypatch.setattr(auth, "MAX_REGISTERED_CLIENTS", 2)
+    assert register(client).status_code == 201
+    assert register(client).status_code == 201
+    full = register(client)
+    assert full.status_code == 400 and "temporarily closed" in full.json()["error_description"]
+
+
+def test_authorize_refuses_past_the_pending_ceiling(client, monkeypatch):
+    monkeypatch.setattr(auth, "MAX_PENDING_LOGINS", 1)
+    client_id = register(client).json()["client_id"]
+    assert urlsplit(authorize(client, client_id).headers["location"]).netloc == urlsplit(COGNITO.domain).netloc
+    busy = parse_qs(urlsplit(authorize(client, client_id).headers["location"]).query)
+    assert busy["error"] == ["temporarily_unavailable"]

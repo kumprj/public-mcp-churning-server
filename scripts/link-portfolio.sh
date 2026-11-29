@@ -13,51 +13,9 @@ set -euo pipefail
 
 EMAIL_ARG="${1:-}"
 OWNER_ARG="${2:-}"
-REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-BACKEND="$(cd "$REPO/.." && pwd)/churning-mcp"
-ENV_FILE="$REPO/.env"
-
-# lines VAR: read stdin into array VAR, one element per line (bash 3.2 has no mapfile).
-lines() {
-  local _line
-  eval "$1=()"
-  while IFS= read -r _line; do
-    if [[ -n "$_line" ]]; then eval "$1+=(\"\$_line\")"; fi
-  done
-  return 0
-}
-
-fail() { printf '  \033[31mx %s\033[0m\n' "$1" >&2; exit 1; }
-
-# sql "SQL" [name=value ...]: values travel as psql variables, quoted by psql (:'name'), never spliced into SQL.
-sql() {
-  local query="$1"; shift
-  local args=(compose exec -T postgres psql -U churning -d churning -X -q -At -F '|' -v ON_ERROR_STOP=1)
-  local pair
-  for pair in "$@"; do args+=(-v "$pair"); done
-  # Docker on Windows returns CRLF line endings.
-  (cd "$BACKEND" && printf '%s\n' "$query" | docker "${args[@]}" | tr -d '\r') ||
-    fail "Database command failed (is the churning-mcp Postgres container running?)"
-}
-
-# pick WHAT ITEM...: echoes the chosen item; auto-picks when there is only one.
-pick() {
-  local what="$1"; shift
-  local items=("$@") i choice
-  if (( ${#items[@]} == 1 )); then
-    printf '  Using the only %s: %s\n' "$what" "${items[0]%%|*}" >&2
-    printf '%s' "${items[0]}"
-    return
-  fi
-  for i in "${!items[@]}"; do printf '  [%d] %s\n' "$((i + 1))" "${items[i]%%|*}" >&2; done
-  read -r -p "  Which $what? (number) " choice
-  [[ "$choice" =~ ^[0-9]+$ ]] && (( choice >= 1 && choice <= ${#items[@]} )) || fail "No such choice."
-  printf '%s' "${items[choice - 1]}"
-}
-
-[[ -f "$BACKEND/docker-compose.yml" ]] || fail "Expected the backend at $BACKEND"
-[[ -f "$ENV_FILE" ]] || fail "No .env found at $ENV_FILE"
-command -v docker >/dev/null || fail "docker is not on PATH"
+# shellcheck source=scripts/_db.sh
+source "$(dirname "${BASH_SOURCE[0]}")/_db.sh"
+require_db
 
 printf '\n\033[36mLink a sign-in to an existing portfolio\033[0m\n\n'
 

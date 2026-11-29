@@ -52,6 +52,9 @@ ACCESS_TTL = 60 * 60
 REFRESH_TTL = 30 * 24 * 60 * 60
 CODE_TTL = 5 * 60
 LOGIN_TTL = 10 * 60
+# Ceilings on rows that unauthenticated requests can create, on top of the per-IP rate limits.
+MAX_REGISTERED_CLIENTS = 5_000
+MAX_PENDING_LOGINS = 2_000
 
 # Dynamic registration is open, so redirect URIs are allowlisted: an authorization code can only
 # ever be delivered to a known chat app or to a loopback address on the user's own machine.
@@ -228,7 +231,11 @@ class AuthStore(Protocol):
 
     def take(self, kind: str, key: str) -> dict[str, Any] | None: ...
 
-    def upsert_user(self, cognito_sub: str, email: str | None) -> str: ...
+    def count(self, kind: str) -> int: ...
+
+    def upsert_user(self, cognito_sub: str, email: str | None) -> tuple[str, bool]:
+        """Returns (owner, disabled)."""
+        ...
 
 
 class PostgresAuthStore:
@@ -268,14 +275,22 @@ class PostgresAuthStore:
         )
         return row[0] if row and row[1] else None
 
+    def count(self, kind):
+        row = self._one(
+            "SELECT count(*) FROM public_mcp_auth.records "
+            "WHERE kind = %s AND (expires_at IS NULL OR expires_at > now())",
+            (kind,),
+        )
+        return row[0]
+
     def upsert_user(self, cognito_sub, email):
         row = self._one(
             "INSERT INTO public_mcp_auth.users (owner, cognito_sub, email) VALUES (%s, %s, %s) "
             "ON CONFLICT (cognito_sub) DO UPDATE SET email = EXCLUDED.email, last_login_at = now() "
-            "RETURNING owner",
+            "RETURNING owner, disabled_at IS NOT NULL",
             ("oauth-" + uuid4().hex, cognito_sub, email),
         )
-        return row[0]
+        return row[0], row[1]
 
 
 def migrate(connect: Callable[[], psycopg.Connection]) -> list[str]:
@@ -287,7 +302,11 @@ def migrate(connect: Callable[[], psycopg.Connection]) -> list[str]:
     applied = []
     with connect() as conn, conn.cursor(row_factory=tuple_row) as cur:
         cur.execute("SELECT pg_advisory_xact_lock(hashtext('public_mcp.migrate'))")
-        cur.execute("CREATE SCHEMA IF NOT EXISTS public_mcp_auth")
+        # Skip CREATE when the schema exists, so a least-privilege role that owns it can migrate without
+        # needing CREATE on the database.
+        cur.execute("SELECT 1 FROM pg_namespace WHERE nspname = 'public_mcp_auth'")
+        if not cur.fetchone():
+            cur.execute("CREATE SCHEMA public_mcp_auth")
         cur.execute(
             "CREATE TABLE IF NOT EXISTS public_mcp_auth.schema_migrations "
             "(name text PRIMARY KEY, applied_at timestamptz NOT NULL DEFAULT now())"
@@ -430,6 +449,8 @@ class CognitoOAuthProvider:
         for uri in client_info.redirect_uris or ():
             if not is_allowed_redirect(str(uri), self.redirect_uris):
                 raise RegistrationError("invalid_redirect_uri", "This redirect URI is not allowed on this server.")
+        if await self._store("count", "client") >= MAX_REGISTERED_CLIENTS:
+            raise RegistrationError("invalid_client_metadata", "Registration is temporarily closed. Try again later.")
         data = client_info.model_dump(mode="json", exclude_none=True)
         await self._store("put", "client", _hash(client_info.client_id), data, None)
 
@@ -438,6 +459,8 @@ class CognitoOAuthProvider:
     async def authorize(self, client: OAuthClientInformationFull, params: AuthorizationParams) -> str:
         if params.resource and params.resource.rstrip("/") != self.resource:
             raise AuthorizeError("invalid_target", "Tokens are only issued for this server's /mcp endpoint.")
+        if await self._store("count", "pending") >= MAX_PENDING_LOGINS:
+            raise AuthorizeError("temporarily_unavailable", "Sign-in is busy right now. Try again in a few minutes.")
         pending = {
             "client_id": client.client_id,
             "redirect_uri": str(params.redirect_uri),
@@ -495,7 +518,9 @@ class CognitoOAuthProvider:
             return back_to_client(error="access_denied", error_description="Sign-in was cancelled.")
         try:
             claims = await self._exchange_upstream_code(upstream_code, pending["verifier"])
-            owner = await self._store("upsert_user", claims["sub"], claims.get("email"))
+            owner, disabled = await self._store("upsert_user", claims["sub"], claims.get("email"))
+            if disabled:
+                return back_to_client(error="access_denied", error_description="This account has been disabled.")
             code = secrets.token_urlsafe(32)
             expires_at = time.time() + CODE_TTL
             record = {key: pending[key] for key in ("client_id", "redirect_uri", "code_challenge", "scopes")}
