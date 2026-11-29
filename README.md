@@ -169,10 +169,10 @@ When the credentials page asks, enter only the secret part of the URL.
 
 | Tool | Purpose |
 | --- | --- |
-| `get_portfolio` | Reads this link's cards. |
+| `get_portfolio` | Reads this connection's cards. |
 | `add_portfolio_card` | Saves a card the user supplies. A matching issuer, product, and opening date (case-insensitive) returns the existing card unchanged. Saves are serialized per owner and commit one card at a time. |
 | `update_portfolio_card` | Updates fields (annual fee, notes, opening date estimate, closure date) on an existing card. |
-| `get_point_balances` | Reads this link's points totals and their dates. |
+| `get_point_balances` | Reads this connection's points totals and their dates. |
 | `set_point_balance` | Replaces one program's total; rejected if a newer-dated balance exists. |
 | `list_point_programs` | Lists supported program codes. |
 | `lookup_card_details` | Standard details, annual fees and fee history, business status, and 5/24 reporting for ~95 cards. |
@@ -239,8 +239,8 @@ An unauthenticated health probe is available at `GET /health` (returning `{"stat
 for load balancers, container watchdogs, and tunnel monitoring without requiring a secret URL.
 
 See the [Tailscale Funnel docs](https://tailscale.com/docs/reference/tailscale-cli/funnel)
-for setup. Each user's URL is `https://<FUNNEL_HOST>/<secret>/mcp`. There's no OAuth.
-After server changes, restart and have users reconnect to refresh tools and prompts.
+for setup. Each user's URL is `https://<FUNNEL_HOST>/<secret>/mcp`. Signed-in users share
+`https://<FUNNEL_HOST>/mcp` once [OAuth sign-in](#oauth-sign-in) is configured. After server changes, restart and have users reconnect to refresh tools and prompts.
 
 | Task | How |
 | --- | --- |
@@ -249,10 +249,47 @@ After server changes, restart and have users reconnect to refresh tools and prom
 | Stop Funnel | `tailscale funnel --https=443 off` |
 | Test, lint, build | `uv run pytest -q`, `uv run ruff check .`, `uv run ruff format --check .`, `uv build` |
 
+### OAuth sign-in
+
+Optional, and runs alongside secret links. This server is the OAuth authorization server
+for `https://<FUNNEL_HOST>/mcp` (with dynamic client registration, which chat apps need)
+and delegates the login itself to an Amazon Cognito user pool. Google sign-in is a
+federated identity provider inside that pool, next to Cognito's own email and password.
+
+`infra/cognito.yaml` is the whole AWS side as one CloudFormation stack: the user pool
+(Essentials tier, email as username), managed login domain, Google identity provider, the
+confidential app client, and a pre-signup Lambda that links accounts (below).
+
+1. Deploy it with `CallbackHost` set to your `FUNNEL_HOST` (leave the Google parameters empty
+   at first): `aws cloudformation deploy --template-file infra/cognito.yaml --stack-name
+   churning-mcp-auth --capabilities CAPABILITY_IAM --parameter-overrides CallbackHost=<host>`.
+2. In Google Cloud's Auth Platform, create a **Web application** OAuth client whose redirect
+   URI is the stack's `GoogleRedirectUri` output, then update the stack with
+   `GoogleClientId` and `GoogleClientSecret`.
+3. Set `COGNITO_DOMAIN`, `COGNITO_USER_POOL_ID`, and `COGNITO_CLIENT_ID` from the stack outputs,
+   and `COGNITO_CLIENT_SECRET` from `aws cognito-idp describe-user-pool-client`. Then create the
+   auth schema and restart: `uv run --no-sync public-mcp-migrate`.
+
+**Account linking.** When someone signs in with Google and a confirmed email/password account
+has the same address, the Lambda links them so both logins reach one portfolio. It links only
+when both emails are verified, so an unverified sign-up can't capture someone else's Google
+login. The first Google login after a link fails inside Cognito; the server retries it once
+automatically. A new email/password sign-up for an address that already uses Google is
+refused with a prompt to continue with Google, since Cognito can only link into a password
+account.
+
+Each Cognito user gets an opaque owner key (`oauth-<hex>`) in `public_mcp_auth.users`; email
+is stored for support only. To give an existing secret-link user their saved cards after
+they sign in, set that row's `owner` to their secret-link key. Chat apps may register only
+the redirect URIs in `OAUTH_REDIRECT_URIS` (default: Claude and ChatGPT) or loopback
+addresses. The database role also needs CREATE on the database for the migration (or run
+it as an owner role), then SELECT, INSERT, UPDATE, and DELETE on `public_mcp_auth` tables.
+
 ## Access and data isolation
 
-Each map key becomes the stored owner for that link's cards and balances. Ownership
-is fixed server-side; no tool accepts an owner. The assistant is told never to use
+Each map key becomes the stored owner for that link's cards and balances; signed-in users
+get the owner key mapped to their Cognito account. Ownership is fixed server-side from the
+URL or bearer token; no tool accepts an owner. The assistant is told never to use
 keys or secrets as names.
 
 A URL is a bearer credential: anyone with it can read and add that owner's cards and

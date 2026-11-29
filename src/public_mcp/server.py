@@ -12,6 +12,7 @@ import psycopg
 import uvicorn
 from dotenv import load_dotenv
 from mcp.server import MCPServer
+from mcp.server.auth.settings import AuthSettings, ClientRegistrationOptions, RevocationOptions
 from mcp.server.mcpserver.exceptions import ToolError
 from mcp.server.transport_security import TransportSecuritySettings
 from mcp.types import ToolAnnotations
@@ -19,6 +20,7 @@ from starlette.applications import Starlette
 from starlette.responses import JSONResponse
 from starlette.routing import Mount, Route
 
+from public_mcp import auth
 from public_mcp.onboarding import register_starter_prompts
 
 
@@ -53,21 +55,28 @@ def _validate_annual_fee(annual_fee: Decimal) -> None:
         raise ToolError("Annual fee must have at most two decimal places.")
 
 
+def _owner_getter(owner):
+    """A secret link's fixed owner name, or a resolver that reads the signed-in OAuth subject."""
+    return owner if callable(owner) else lambda: owner
+
+
 def balance_tools(owner):
+    current_owner = _owner_getter(owner)
+
     def list_point_programs() -> dict:
         """List supported rewards program codes and names to resolve user-supplied balances."""
         programs = _balances_backend().list_programs()
         return {"programs": programs, "count": len(programs), "total_count": len(programs)}
 
     def get_point_balances() -> dict:
-        """Read this link's recorded points/miles totals and dates. These are not live bank balances."""
+        """Read this connection's recorded points/miles totals and dates. These are not live bank balances."""
         try:
-            return _balances_backend().get_balances(owner)
+            return _balances_backend().get_balances(current_owner())
         except psycopg.Error:
             raise ToolError("Could not read points balances. Please try again later.") from None
 
     def set_point_balance(program_code: str, balance: int, as_of: date | None = None) -> dict:
-        """Save a user-supplied total, replacing this link's balance for one program (not adding points).
+        """Save a user-supplied total, replacing this connection's balance for one program (not adding points).
 
         Only save when asked. Resolve program names with list_point_programs; ask if ambiguous.
         Defaults to today. No account numbers or credentials; not a live bank sync.
@@ -75,7 +84,7 @@ def balance_tools(owner):
         code = program_code.strip().lower()
         recorded_on = as_of or date.today()
         try:
-            _balances_backend().set_balances(owner, {code: balance}, recorded_on)
+            _balances_backend().set_balances(current_owner(), {code: balance}, recorded_on)
         except psycopg.Error:
             raise ToolError("Could not save points balance. Please try again later.") from None
         except ValueError as error:
@@ -109,7 +118,7 @@ PUBLIC_TOOLS = (
 
 def assistant_instructions() -> str:
     return (
-        "Read-only churning research. Portfolio access is fixed to this link. "
+        "Read-only churning research. Portfolio access is fixed to this connection. "
         "Starter prompts are available: getting_started, build_portfolio, next_card, and "
         "evaluate_redemption. If asked how to begin, offer these choices. Do not interrupt "
         "a specific question with a welcome or require onboarding before answering. "
@@ -150,7 +159,7 @@ def assistant_instructions() -> str:
         "A saved balance replaces that program's total; do not add it to the existing balance. "
         "For redemption guidance use get_point_balances and mention the recorded dates; these are "
         "user-reported snapshots, not live bank balances. Offer balance entry as optional during setup. "
-        "This link has portfolio read access. Use get_portfolio automatically when answering "
+        "This connection has portfolio read access. Use get_portfolio automatically when answering "
         "questions about card recommendations, application timing, 5/24 status, or fee evaluations "
         "before deciding whether to suggest sharing a portfolio. Prefer portfolio and tool data over "
         "general knowledge. If it returns cards, use them and ask only for missing relevant details, "
@@ -162,6 +171,8 @@ def assistant_instructions() -> str:
 def portfolio_tool(owner):
     # Capture ownership in a closure; never accept it as a tool argument or mutate
     # upstream settings, which are shared across concurrent requests.
+    current_owner = _owner_getter(owner)
+
     def get_portfolio(include_closed: bool = False) -> dict:
         """Read the saved credit card portfolio for this connection.
 
@@ -170,7 +181,7 @@ def portfolio_tool(owner):
         to inspect their existing cards. Includes closed cards only when requested.
         """
         try:
-            cards_list = _cards_backend().get_cards(owner, include_closed=include_closed)
+            cards_list = _cards_backend().get_cards(current_owner(), include_closed=include_closed)
             return {"cards": cards_list, "count": len(cards_list), "total_count": len(cards_list)}
         except psycopg.Error:
             raise ToolError("Could not read saved cards. Please try again later.") from None
@@ -181,6 +192,8 @@ def portfolio_tool(owner):
 
 
 def add_card_tool(owner):
+    current_owner = _owner_getter(owner)
+
     def add_portfolio_card(
         issuer: str,
         product: str,
@@ -189,7 +202,7 @@ def add_card_tool(owner):
         is_business: bool,
         counts_toward_524: bool,
     ) -> dict:
-        """Save a card the user asks to add to their portfolio. Ownership comes from this link.
+        """Save a card the user asks to add to their portfolio. Ownership comes from this connection.
 
         Ask for missing details; never invent an opening date or annual fee. User estimates are fine.
         counts_toward_524 means reports to personal credit, including applicable business cards.
@@ -204,6 +217,7 @@ def add_card_tool(owner):
         if opened_on > date.today():
             raise ToolError("The opening date cannot be in the future.")
         _validate_annual_fee(annual_fee)
+        owner = current_owner()
         try:
             with _database_backend().connect(read_only=False) as conn:
                 # Serialize saves for this owner, including concurrent retries.
@@ -241,6 +255,8 @@ def add_card_tool(owner):
 
 
 def update_card_tool(owner):
+    current_owner = _owner_getter(owner)
+
     def update_portfolio_card(
         card_id: int,
         annual_fee: Decimal | None = None,
@@ -250,7 +266,7 @@ def update_card_tool(owner):
     ) -> dict:
         """Update fields (such as annual fee, notes, opening date estimate, or closure date) on an existing card.
 
-        Call get_portfolio to find the card_id first. Ownership is fixed to this link.
+        Call get_portfolio to find the card_id first. Ownership is fixed to this connection.
         """
         if card_id <= 0:
             raise ToolError("Provide a valid positive card ID.")
@@ -258,6 +274,7 @@ def update_card_tool(owner):
             _validate_annual_fee(annual_fee)
         if opened_on is not None and opened_on > date.today():
             raise ToolError("The opening date cannot be in the future.")
+        owner = current_owner()
         try:
             fee_float = float(annual_fee) if annual_fee is not None else None
             return {
@@ -283,9 +300,63 @@ def update_card_tool(owner):
     return update_portfolio_card
 
 
-def create_app(slug=None, funnel_host=None, port=None):
+WRITE = ToolAnnotations(readOnlyHint=False, destructiveHint=False, idempotentHint=True, openWorldHint=False)
+OVERWRITE = ToolAnnotations(readOnlyHint=False, destructiveHint=True, idempotentHint=True, openWorldHint=False)
+
+
+def _build_server(source, owner, **settings) -> MCPServer:
+    """One registry: shared research tools plus owner-scoped tools bound to `owner` (a name or resolver)."""
+    mcp = MCPServer("Churning", instructions=assistant_instructions(), **settings)
+    register_starter_prompts(mcp)
+    for name in PUBLIC_TOOLS:
+        mcp.add_tool(getattr(source, name), annotations=source.READ_ONLY)
+    mcp.add_tool(portfolio_tool(owner), annotations=source.READ_ONLY)
+    programs, read_balances, save_balance = balance_tools(owner)
+    mcp.add_tool(programs, annotations=source.READ_ONLY)
+    mcp.add_tool(read_balances, annotations=source.READ_ONLY)
+    mcp.add_tool(save_balance, annotations=OVERWRITE)
+    mcp.add_tool(add_card_tool(owner), annotations=WRITE)
+    mcp.add_tool(update_card_tool(owner), annotations=OVERWRITE)
+    return mcp
+
+
+def _auth_store():
+    return auth.PostgresAuthStore(lambda: _database_backend().connect(read_only=False))
+
+
+def _oauth_server(source, provider: auth.CognitoOAuthProvider, base_url: str) -> MCPServer:
+    mcp = _build_server(
+        source,
+        auth.signed_in_owner,
+        auth=AuthSettings(
+            issuer_url=base_url,
+            resource_server_url=provider.resource,
+            validate_token_resource=True,
+            required_scopes=[auth.SCOPE],
+            client_registration_options=ClientRegistrationOptions(
+                enabled=True, valid_scopes=[auth.SCOPE], default_scopes=[auth.SCOPE]
+            ),
+            revocation_options=RevocationOptions(enabled=True),
+        ),
+        auth_server_provider=provider,
+    )
+    mcp.custom_route(auth.CALLBACK_PATH, methods=["GET"])(provider.handle_callback)
+    return mcp
+
+
+def create_app(slug=None, funnel_host=None, port=None, oauth_provider=None):
     load_dotenv(Path.cwd() / ".env")
     source = _research_backend()
+    funnel_host = funnel_host or os.environ.get("FUNNEL_HOST", "")
+    port = int(port or os.environ.get("PORT", "8000"))
+    if not re.fullmatch(r"[a-zA-Z0-9](?:[a-zA-Z0-9.-]*[a-zA-Z0-9])?", funnel_host):
+        raise ValueError("FUNNEL_HOST must be a hostname without scheme, port, or path")
+    if not 1 <= port <= 65535:
+        raise ValueError("PORT must be between 1 and 65535")
+    base_url = f"https://{funnel_host}"
+    if oauth_provider is None and (cognito := auth.CognitoSettings.from_env()):
+        oauth_provider = auth.CognitoOAuthProvider(cognito, _auth_store(), base_url)
+
     if slug is not None:
         secrets = {"single": slug}
     elif os.environ.get("MCP_SECRET_SLUGS"):
@@ -293,11 +364,13 @@ def create_app(slug=None, funnel_host=None, port=None):
             secrets = json.loads(os.environ["MCP_SECRET_SLUGS"])
         except ValueError:
             raise ValueError("MCP_SECRET_SLUGS must be a JSON object of name to secret") from None
-    else:
+    elif os.environ.get("MCP_SECRET_SLUG") or oauth_provider is None:
         secrets = {"single": os.environ.get("MCP_SECRET_SLUG", "")}
+    else:
+        secrets = {}  # Sign-in only: no secret links configured.
     if (
         not isinstance(secrets, dict)
-        or not secrets
+        or not (secrets or oauth_provider)
         or not all(
             isinstance(name, str) and name and isinstance(value, str) and re.fullmatch(r"[A-Za-z0-9_-]{32,128}", value)
             for name, value in secrets.items()
@@ -306,12 +379,6 @@ def create_app(slug=None, funnel_host=None, port=None):
         raise ValueError("Configure named secrets of 32-128 URL-safe characters")
     if len(set(secrets.values())) != len(secrets):
         raise ValueError("Each link must have a unique secret")
-    funnel_host = funnel_host or os.environ.get("FUNNEL_HOST", "")
-    port = int(port or os.environ.get("PORT", "8000"))
-    if not re.fullmatch(r"[a-zA-Z0-9](?:[a-zA-Z0-9.-]*[a-zA-Z0-9])?", funnel_host):
-        raise ValueError("FUNNEL_HOST must be a hostname without scheme, port, or path")
-    if not 1 <= port <= 65535:
-        raise ValueError("PORT must be between 1 and 65535")
     personal_owners = set(json.loads(os.environ.get("MCP_PORTFOLIO_OWNERS", "[]")))
     if not personal_owners <= secrets.keys():
         raise ValueError("Every portfolio owner must have a configured secret link")
@@ -329,54 +396,15 @@ def create_app(slug=None, funnel_host=None, port=None):
             f"http://127.0.0.1:{port}",
         ],
     )
+
+    def http_app(mcp):
+        return mcp.streamable_http_app(stateless_http=True, json_response=True, transport_security=security)
+
     # Separate registries prevent personal tools from appearing on other links.
-    apps = []
-    for owner in secrets:
-        mcp = MCPServer(
-            "Churning",
-            instructions=assistant_instructions(),
-        )
-        register_starter_prompts(mcp)
-        for name in PUBLIC_TOOLS:
-            mcp.add_tool(getattr(source, name), annotations=source.READ_ONLY)
-        mcp.add_tool(portfolio_tool(owner), annotations=source.READ_ONLY)
-        programs, read_balances, save_balance = balance_tools(owner)
-        mcp.add_tool(programs, annotations=source.READ_ONLY)
-        mcp.add_tool(read_balances, annotations=source.READ_ONLY)
-        mcp.add_tool(
-            save_balance,
-            annotations=ToolAnnotations(
-                readOnlyHint=False,
-                destructiveHint=True,
-                idempotentHint=True,
-                openWorldHint=False,
-            ),
-        )
-        mcp.add_tool(
-            add_card_tool(owner),
-            annotations=ToolAnnotations(
-                readOnlyHint=False,
-                destructiveHint=False,
-                idempotentHint=True,
-                openWorldHint=False,
-            ),
-        )
-        mcp.add_tool(
-            update_card_tool(owner),
-            annotations=ToolAnnotations(
-                readOnlyHint=False,
-                destructiveHint=True,
-                idempotentHint=True,
-                openWorldHint=False,
-            ),
-        )
-        apps.append(
-            mcp.streamable_http_app(
-                stateless_http=True,
-                json_response=True,
-                transport_security=security,
-            )
-        )
+    links = [(secret, http_app(_build_server(source, owner))) for owner, secret in secrets.items()]
+    # Signed-in users share one registry; each call resolves its owner from the bearer token.
+    signed_in = http_app(_oauth_server(source, oauth_provider, base_url)) if oauth_provider else None
+    apps = [child for _, child in links] + ([signed_in] if signed_in else [])
 
     @asynccontextmanager
     async def lifespan(app):
@@ -390,7 +418,9 @@ def create_app(slug=None, funnel_host=None, port=None):
 
     routes = [
         Route("/health", endpoint=health_check, methods=["GET"]),
-        *(Mount(f"/{secret}", app=child) for secret, child in zip(secrets.values(), apps, strict=True)),
+        *(Mount(f"/{secret}", app=child) for secret, child in links),
+        # Last, so secret links win: serves /mcp, OAuth metadata, /authorize, /token, /register, the callback.
+        *([Mount("", app=signed_in)] if signed_in else []),
     ]
     return Starlette(
         routes=routes,
@@ -407,6 +437,13 @@ def main():
         access_log=False,
         proxy_headers=False,
     )
+
+
+def migrate_main():
+    """Create or upgrade the public_mcp_auth schema used by OAuth sign-in."""
+    load_dotenv(Path.cwd() / ".env")
+    applied = auth.migrate(lambda: _database_backend().connect(read_only=False))
+    print("Applied: " + ", ".join(applied) if applied else "Auth schema is up to date.")
 
 
 if __name__ == "__main__":

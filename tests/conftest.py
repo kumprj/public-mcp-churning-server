@@ -50,3 +50,6 @@ def isolated_backend(monkeypatch):
     monkeypatch.setattr(server, "_cards_backend", lambda: cards)
     monkeypatch.setattr(server, "load_dotenv", lambda *args, **kwargs: None)
     monkeypatch.setenv("MCP_PORTFOLIO_OWNERS", "[]")
+    for name in ("DOMAIN", "USER_POOL_ID", "CLIENT_ID", "CLIENT_SECRET"):
+        monkeypatch.delenv(f"COGNITO_{name}", raising=False)
+    monkeypatch.delenv("OAUTH_REDIRECT_URIS", raising=False)
