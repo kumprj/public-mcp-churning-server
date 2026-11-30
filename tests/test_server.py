@@ -343,3 +343,79 @@ def test_get_portfolio_database_failure_is_sanitized(monkeypatch):
         text = res["content"][0]["text"]
         assert "Could not read saved cards. Please try again later." in text
         assert "private" not in text
+
+
+def test_mcp_2_0_discovery_metadata_and_output_schemas(monkeypatch):
+    from mcp.types import PROTOCOL_VERSION_META_KEY
+
+    from public_mcp.server import CACHE_HINTS, SERVER_DESCRIPTION, SERVER_TITLE, _package_version
+
+    monkeypatch.setenv("MCP_SECRET_SLUGS", '{"alice": "' + A + '"}')
+    headers = {**HEADERS, "MCP-Protocol-Version": "2026-07-28"}
+    meta_params = {
+        "_meta": {
+            PROTOCOL_VERSION_META_KEY: "2026-07-28",
+            "io.modelcontextprotocol/clientCapabilities": {},
+        }
+    }
+
+    with TestClient(create_app(funnel_host="example.ts.net"), base_url="https://example.ts.net") as client:
+        discover_res = client.post(
+            f"/{A}/mcp",
+            headers={**headers, "Mcp-Method": "server/discover"},
+            json={"jsonrpc": "2.0", "id": 1, "method": "server/discover", "params": meta_params},
+        )
+        assert discover_res.status_code == 200
+        discover = discover_res.json()["result"]
+        assert "2026-07-28" in discover["supportedVersions"]
+        assert "prompts" in discover["capabilities"]
+        assert "tools" in discover["capabilities"]
+        assert discover["ttlMs"] == CACHE_HINTS["server/discover"].ttl_ms
+        assert discover["cacheScope"] == CACHE_HINTS["server/discover"].scope
+
+        init = rpc(
+            client,
+            A,
+            "initialize",
+            {
+                "protocolVersion": "2025-03-26",
+                "capabilities": {},
+                "clientInfo": {"name": "test", "version": "1"},
+            },
+        ).json()["result"]
+        assert init["serverInfo"]["name"] == "Churning"
+        assert init["serverInfo"]["title"] == SERVER_TITLE
+        assert init["serverInfo"]["description"] == SERVER_DESCRIPTION
+        assert init["serverInfo"]["version"] == _package_version()
+
+        tools_res = client.post(
+            f"/{A}/mcp",
+            headers={**headers, "Mcp-Method": "tools/list"},
+            json={"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": meta_params},
+        )
+        assert tools_res.status_code == 200
+        tools_result = tools_res.json()["result"]
+        assert tools_result["ttlMs"] == CACHE_HINTS["tools/list"].ttl_ms
+        assert tools_result["cacheScope"] == CACHE_HINTS["tools/list"].scope
+        tools_by_name = {tool["name"]: tool for tool in tools_result["tools"]}
+        for typed_tool in (
+            "list_point_programs",
+            "set_point_balance",
+            "get_portfolio",
+            "add_portfolio_card",
+            "update_portfolio_card",
+            "get_digest_subscription",
+            "set_digest_subscription",
+        ):
+            assert "outputSchema" in tools_by_name[typed_tool]
+            assert tools_by_name[typed_tool]["outputSchema"]["type"] == "object"
+
+        prompts_res = client.post(
+            f"/{A}/mcp",
+            headers={**headers, "Mcp-Method": "prompts/list"},
+            json={"jsonrpc": "2.0", "id": 3, "method": "prompts/list", "params": meta_params},
+        )
+        assert prompts_res.status_code == 200
+        prompts_result = prompts_res.json()["result"]
+        assert prompts_result["ttlMs"] == CACHE_HINTS["prompts/list"].ttl_ms
+        assert prompts_result["cacheScope"] == CACHE_HINTS["prompts/list"].scope

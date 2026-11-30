@@ -1,5 +1,6 @@
 """Public, shared-data-only HTTP adapter for the sibling churning-mcp project."""
 
+import importlib.metadata
 import json
 import os
 import re
@@ -7,12 +8,14 @@ from contextlib import AsyncExitStack, asynccontextmanager
 from datetime import date
 from decimal import Decimal
 from pathlib import Path
+from typing import Any, Literal, NotRequired, TypedDict
 
 import psycopg
 import uvicorn
 from dotenv import load_dotenv
 from mcp.server import MCPServer
 from mcp.server.auth.settings import AuthSettings, ClientRegistrationOptions, RevocationOptions
+from mcp.server.lowlevel.server import CacheableMethod, CacheHint
 from mcp.server.mcpserver.exceptions import ToolError
 from mcp.server.transport_security import TransportSecuritySettings
 from mcp.types import ToolAnnotations
@@ -53,6 +56,60 @@ def _cards_backend():
 MAX_CARDS_PER_OWNER = 100
 MAX_NOTES_LENGTH = 2_000
 
+SERVER_TITLE = "Churning Rewards & Portfolio"
+SERVER_DESCRIPTION = "Credit card rewards research, personal portfolio tracking, points balances, and daily digest."
+CACHE_HINTS: dict[CacheableMethod, CacheHint] = {
+    "server/discover": CacheHint(ttl_ms=300_000, scope="private"),
+    "tools/list": CacheHint(ttl_ms=300_000, scope="private"),
+    "prompts/list": CacheHint(ttl_ms=300_000, scope="public"),
+}
+
+
+def _package_version() -> str:
+    try:
+        return importlib.metadata.version("public-mcp")
+    except importlib.metadata.PackageNotFoundError:
+        return "0.1.0"
+
+
+class PointProgramsResult(TypedDict):
+    programs: list[dict[str, Any]]
+    count: int
+    total_count: int
+
+
+class SetPointBalanceResult(TypedDict):
+    status: Literal["saved"]
+    program_code: str
+    balance: int
+    as_of: str
+
+
+class PortfolioResult(TypedDict):
+    cards: list[dict[str, Any]]
+    count: int
+    total_count: int
+
+
+class CardMutationResult(TypedDict):
+    status: Literal["saved", "already_exists", "updated"]
+    card: dict[str, Any]
+
+
+class DigestSubscriptionResult(TypedDict):
+    eligible: bool
+    subscribed: bool
+    has_saved_cards: bool
+    personalization: NotRequired[str]
+    reason: NotRequired[str]
+
+
+class DigestSubscriptionUpdateResult(TypedDict):
+    status: Literal["subscribed", "unsubscribed"]
+    subscribed: bool
+    has_saved_cards: bool
+    personalization: str
+
 
 def _validate_annual_fee(annual_fee: Decimal) -> None:
     if not annual_fee.is_finite() or not 0 <= annual_fee <= Decimal("999999.99"):
@@ -69,7 +126,7 @@ def _owner_getter(owner):
 def balance_tools(owner):
     current_owner = _owner_getter(owner)
 
-    def list_point_programs() -> dict:
+    def list_point_programs() -> PointProgramsResult:
         """List supported rewards program codes and names to resolve user-supplied balances."""
         programs = _balances_backend().list_programs()
         return {"programs": programs, "count": len(programs), "total_count": len(programs)}
@@ -81,7 +138,7 @@ def balance_tools(owner):
         except psycopg.Error:
             raise ToolError("Could not read points balances. Please try again later.") from None
 
-    def set_point_balance(program_code: str, balance: int, as_of: date | None = None) -> dict:
+    def set_point_balance(program_code: str, balance: int, as_of: date | None = None) -> SetPointBalanceResult:
         """Save a user-supplied total, replacing this connection's balance for one program (not adding points).
 
         Only save when asked. Resolve program names with list_point_programs; ask if ambiguous.
@@ -183,7 +240,7 @@ def portfolio_tool(owner):
     # upstream settings, which are shared across concurrent requests.
     current_owner = _owner_getter(owner)
 
-    def get_portfolio(include_closed: bool = False) -> dict:
+    def get_portfolio(include_closed: bool = False) -> PortfolioResult:
         """Read the saved credit card portfolio for this connection.
 
         Automatically call this tool at the start of any conversation when the user asks about
@@ -211,7 +268,7 @@ def add_card_tool(owner):
         annual_fee: Decimal,
         is_business: bool,
         counts_toward_524: bool,
-    ) -> dict:
+    ) -> CardMutationResult:
         """Save a card the user asks to add to their portfolio. Ownership comes from this connection.
 
         Ask for missing details; never invent an opening date or annual fee. User estimates are fine.
@@ -278,7 +335,7 @@ def update_card_tool(owner):
         notes: str | None = None,
         closed_on: date | None = None,
         opened_on: date | None = None,
-    ) -> dict:
+    ) -> CardMutationResult:
         """Update fields (such as annual fee, notes, opening date estimate, or closure date) on an existing card.
 
         Call get_portfolio to find the card_id first. Ownership is fixed to this connection.
@@ -325,7 +382,7 @@ def digest_tools(owner):
             return "Includes your 5/24 status, upcoming anniversaries, and card-relevant blog highlights."
         return "Sends the general daily digest; add cards to your portfolio to personalize it."
 
-    def get_digest_subscription() -> dict:
+    def get_digest_subscription() -> DigestSubscriptionResult:
         """Check whether this signed-in account is subscribed to the daily Churning digest email."""
         owner_id = current_owner()
         try:
@@ -358,7 +415,7 @@ def digest_tools(owner):
             "personalization": _digest_personalization(has_cards),
         }
 
-    def set_digest_subscription(enabled: bool) -> dict:
+    def set_digest_subscription(enabled: bool) -> DigestSubscriptionUpdateResult:
         """Subscribe or unsubscribe this signed-in account from daily Churning digest emails.
 
         Only change when asked. Uses the email address on the signed-in account; never accepts an
@@ -410,7 +467,15 @@ def _build_server(source, owner, tool_limits: limits.ToolLimits, **settings) -> 
     Every tool counts against the owner's quota; research tools also take a slot from the host-wide cap.
     """
     current_owner = _owner_getter(owner)
-    mcp = MCPServer("Churning", instructions=assistant_instructions(), **settings)
+    mcp = MCPServer(
+        "Churning",
+        title=SERVER_TITLE,
+        description=SERVER_DESCRIPTION,
+        version=_package_version(),
+        instructions=assistant_instructions(),
+        cache_hints=CACHE_HINTS,
+        **settings,
+    )
     register_starter_prompts(mcp)
 
     def add(fn, annotations, research=False):
