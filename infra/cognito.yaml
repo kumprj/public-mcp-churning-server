@@ -53,7 +53,7 @@ Resources:
             Priority: 1
       Policies:
         PasswordPolicy:
-          MinimumLength: 12
+          MinimumLength: 8
           RequireLowercase: false
           RequireUppercase: false
           RequireNumbers: false
