@@ -26,8 +26,11 @@ Five steps, about five minutes. Nothing to install.
 ### 1. Get the connector URL
 
 Copy the shared URL from the [connection page](https://kumprj.github.io/public-mcp-churning-server/):
-`https://robbie-desktop.tailc8bd7b.ts.net/mcp`. Everyone uses the same URL; your
-Google or email sign-in determines which saved cards and points you can access.
+`https://churning-mcp.tailc8bd7b.ts.net/mcp`. Everyone who signs in uses the same URL;
+your Google or email sign-in determines which saved cards and points you can access.
+
+If you were sent a personal secret link earlier, it still works at the older
+`https://robbie-desktop.tailc8bd7b.ts.net/<secret>/mcp` address. Keep using it, and never share it.
 
 ### 2. Connect your app
 
