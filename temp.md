@@ -22,8 +22,6 @@
    `git subtree split --prefix site -b tmp && git push -f origin tmp:gh-pages && git branch -D tmp`
 3. Test sign-in from ChatGPT, Gemini, and Perplexity; only Claude has been verified. Gemini has had
    reports of failing on `$defs`/`$ref` in tool schemas; check if tools don't load.
-4. Phone IP check on cellular: open `https://robbie-desktop.tailc8bd7b.ts.net/register`.
-   "Method Not Allowed" = good; "rate_limited" = all visitors share one bucket (needs a fix).
-5. Open the PR for `feat/oauth-login` (don't merge until CI passes).
-6. Cleanup: delete `~/Downloads/client_secret_…json` on the Mac and `.env.bak-*` on the desktop.
-7. Muse isn't covered by sign-in (it expects a secret on a credentials page); secret links still work.
+4. Open the PR for `feat/oauth-login` (don't merge until CI passes).
+5. Cleanup: delete `~/Downloads/client_secret_…json` on the Mac and `.env.bak-*` on the desktop.
+6. Muse isn't covered by sign-in (it expects a secret on a credentials page); secret links still work.
