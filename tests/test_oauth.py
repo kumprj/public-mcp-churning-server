@@ -478,6 +478,18 @@ def test_published_identity_signs_in_without_registration(client, cognito_tokens
     assert not any(kind == "client" for kind, _ in store.records)
 
 
+def test_antigravity_published_identity_is_allowed(client, published):
+    agy_cimd = "https://antigravity.google/oauth/client-metadata.json"
+    agy_redirect = "https://antigravity.google/oauth-callback"
+    published["docs"][agy_cimd] = (
+        200,
+        cimd(client_id=agy_cimd, client_name="Google Antigravity", redirect_uris=[agy_redirect]),
+        {"cache-control": "max-age=600"},
+    )
+    response = authorize(client, agy_cimd, redirect_uri=agy_redirect)
+    assert response.status_code == 302
+
+
 @pytest.mark.parametrize(
     ("url", "doc"),
     [

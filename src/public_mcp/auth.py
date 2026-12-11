@@ -74,13 +74,14 @@ DEFAULT_REDIRECT_URIS = (
     "https://oauth-redirect.googleusercontent.com/r/*",  # Gemini
     "https://oauth-redirect.googleusercontent.com/a/*",  # Gemini
     "https://agent.meta.ai/api/hatch/oauth/callback",  # Meta AI (Muse)
+    "https://antigravity.google/oauth-callback",  # Antigravity
 )
 _WILDCARD_TAIL = re.compile(r"[A-Za-z0-9_-]{1,200}")
 _LOOPBACK_HOSTS = {"localhost", "127.0.0.1", "::1"}
 
 # Client ID Metadata Documents (Claude's "published identity"): a client_id that is an https URL names a JSON
 # document describing the client. Only these hosts are fetched, so the lookup can't be aimed at arbitrary servers.
-DEFAULT_CLIENT_METADATA_HOSTS = ("claude.ai", "claude.com")
+DEFAULT_CLIENT_METADATA_HOSTS = ("claude.ai", "claude.com", "antigravity.google")
 CLIENT_METADATA_MAX_BYTES = 16 * 1024
 CLIENT_METADATA_TTL = 60 * 60
 # Cognito's error on the first federated login after the pre-signup trigger links accounts.
