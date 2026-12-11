@@ -1,4 +1,5 @@
 import pytest
+from mcp.server.mcpserver.exceptions import ToolError
 from starlette.testclient import TestClient
 
 from public_mcp.server import PUBLIC_TOOLS, create_app
@@ -638,11 +639,17 @@ def test_every_public_tool_sanitizes_database_errors(monkeypatch, name, error):
         """Test double that fails like the database would."""
         raise exc_type("postgresql://user:secretpw@db.internal:5432/prod for owner alice")
 
-    failing.__name__ = name
-    monkeypatch.setattr(server._research_backend(), name, failing)
+    def failing_document(document_id: str) -> dict:
+        """Test double: get_document is wrapped for paging, so it receives the document ID."""
+        return failing()
+
+    fn = failing_document if name == "get_document" else failing
+    fn.__name__ = name
+    monkeypatch.setattr(server._research_backend(), name, fn)
     monkeypatch.setenv("MCP_SECRET_SLUGS", '{"alice": "' + A + '"}')
     with TestClient(create_app(funnel_host="example.ts.net"), base_url="https://example.ts.net") as client:
-        res = rpc(client, A, "tools/call", {"name": name, "arguments": {}}).json()["result"]
+        arguments = {"document_id": "t3_x"} if name == "get_document" else {}
+        res = rpc(client, A, "tools/call", {"name": name, "arguments": arguments}).json()["result"]
     assert res["isError"]
     text = res["content"][0]["text"]
     assert "Could not complete the request. Please try again later." in text
@@ -698,3 +705,140 @@ def test_add_card_reuses_pooled_connection(monkeypatch):
     assert tool(*args)["status"] == "saved"
     assert connect_calls == 1
     assert commits == 2
+
+
+def test_ready_reports_database_state_and_caches_the_check(monkeypatch):
+    from public_mcp import server
+
+    db = server._database_backend()
+    checks = []
+
+    class Conn:
+        closed = broken = autocommit = False
+
+        def execute(self, sql, params=()):
+            checks.append(sql)
+            return self
+
+        def commit(self):
+            pass
+
+        def rollback(self):
+            pass
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr(db, "connect", lambda **kwargs: Conn())
+    monkeypatch.setenv("MCP_SECRET_SLUGS", '{"alice": "' + A + '"}')
+    with TestClient(create_app(funnel_host="example.ts.net"), base_url="https://example.ts.net") as client:
+        assert client.get("/ready").json() == {"status": "ready"}
+        assert client.get("/ready").status_code == 200
+    assert checks == ["SELECT 1"]
+
+
+def test_ready_is_503_without_leaking_database_errors(monkeypatch, caplog):
+    import psycopg
+
+    from public_mcp import server
+
+    def refuse(**kwargs):
+        raise psycopg.OperationalError("postgresql://user:secretpw@db.internal/prod")
+
+    monkeypatch.setattr(server._database_backend(), "connect", refuse)
+    monkeypatch.setenv("MCP_SECRET_SLUGS", '{"alice": "' + A + '"}')
+    with TestClient(create_app(funnel_host="example.ts.net"), base_url="https://example.ts.net") as client:
+        response = client.get("/ready")
+    assert response.status_code == 503
+    assert response.json() == {"status": "unavailable"}
+    assert "secretpw" not in response.text and "secretpw" not in caplog.text
+
+
+def test_get_document_pages_long_bodies():
+    from public_mcp.server import DOCUMENT_CHARS_MAX, paged_document
+
+    body = "x" * 25
+    tool = paged_document(lambda document_id: {"id": document_id, "body": body, "title": "T"})
+    first = tool("d1", max_chars=10)
+    assert first["body"] == "x" * 10 and first["body_truncated"] and first["next_offset"] == 10
+    assert first["body_total_chars"] == 25 and first["title"] == "T"
+    last = tool("d1", offset=20, max_chars=10)
+    assert last["body"] == "x" * 5 and not last["body_truncated"] and "next_offset" not in last
+    assert paged_document(lambda document_id: {"id": document_id, "missing": True})("gone") == {
+        "id": "gone",
+        "missing": True,
+    }
+    for bad in ({"offset": -1}, {"max_chars": 0}, {"max_chars": DOCUMENT_CHARS_MAX + 1}):
+        with pytest.raises(ToolError):
+            tool("d1", **bad)
+
+
+def test_add_card_saves_bonus_msr_and_notes(monkeypatch):
+    from datetime import date
+    from decimal import Decimal
+
+    from public_mcp.server import _database_backend, add_card_tool
+
+    inserted = []
+
+    class Connection:
+        closed = broken = autocommit = False
+
+        def execute(self, sql, params=()):
+            self.result = None
+            if sql.startswith("SELECT code FROM programs"):
+                self.result = {"code": params[0]} if params[0] == "chase_ur" else None
+            elif sql.startswith("SELECT count"):
+                self.result = {"n": 0}
+            elif sql.startswith("INSERT"):
+                inserted.append(params)
+                self.result = {"id": 1}
+            return self
+
+        def fetchone(self):
+            return self.result
+
+        def commit(self):
+            pass
+
+        def rollback(self):
+            pass
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr(_database_backend(), "connect", lambda **kwargs: Connection())
+    tool = add_card_tool("alice")
+    base = ("Chase", "Sapphire Preferred", date(2026, 1, 1), Decimal(95), False, True)
+    result = tool(*base, 60_000, " Chase_UR ", Decimal(4000), date(2026, 4, 1), "Referral from a friend")
+    assert result["status"] == "saved"
+    assert inserted[0][7:] == (60_000, "chase_ur", Decimal(4000), date(2026, 4, 1), "Referral from a friend")
+
+    with pytest.raises(ToolError, match="list_point_programs"):
+        tool(*base, 60_000, "made_up")
+    with pytest.raises(ToolError, match="together"):
+        tool(*base, msr_amount=Decimal(4000))
+    with pytest.raises(ToolError, match="account numbers"):
+        tool(*base, notes="card 4111 1111 1111 1111")
+    with pytest.raises(ToolError, match="Bonus points"):
+        tool(*base, bonus_points=-1)
+
+
+def test_add_card_saves_catalog_names_when_the_backend_offers_them(monkeypatch):
+    import psycopg
+
+    from public_mcp import server
+
+    def canonical(issuer, product):
+        return "Chase", "Sapphire Preferred"
+
+    monkeypatch.setattr(server._cards_backend(), "canonical_card", canonical, raising=False)
+    assert server._catalog_names("chase", "CSP") == ("Chase", "Sapphire Preferred")
+
+    def broken(issuer, product):
+        raise psycopg.OperationalError("catalog unavailable for owner alice")
+
+    monkeypatch.setattr(server._cards_backend(), "canonical_card", broken)
+    assert server._catalog_names("chase", "CSP") == ("chase", "CSP")
+    monkeypatch.delattr(server._cards_backend(), "canonical_card")
+    assert server._catalog_names("Amex", "Gold") == ("Amex", "Gold")
