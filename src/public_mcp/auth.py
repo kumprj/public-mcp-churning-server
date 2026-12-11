@@ -61,7 +61,9 @@ MAX_PENDING_LOGINS = 2_000
 
 # Dynamic registration is open, so redirect URIs are allowlisted: an authorization code can only
 # ever be delivered to a known chat app or to a loopback address on the user's own machine. An entry ending in
-# "*" matches that prefix followed by letters, digits, "_" or "-" only (Gemini binds its callback to each user).
+# "*" matches that prefix followed by letters, digits, "_" or "-" only. Google's connector docs tell servers to
+# allowlist oauth-redirect.googleusercontent.com/r/* and /a/* for Gemini; Google's redirector then routes the code
+# back to the registered app. Its sandbox and test hosts are left out.
 DEFAULT_REDIRECT_URIS = (
     "https://claude.ai/api/mcp/auth_callback",
     "https://claude.com/api/mcp/auth_callback",
@@ -69,7 +71,8 @@ DEFAULT_REDIRECT_URIS = (
     "https://chatgpt.com/connector/oauth/*",
     "https://www.perplexity.ai/rest/connections/oauth_callback",
     "https://enterprise.perplexity.ai/rest/connections/oauth_callback",
-    "https://oauth-redirect.googleusercontent.com/r/user_bound_custom-mcp-*",
+    "https://oauth-redirect.googleusercontent.com/r/*",  # Gemini
+    "https://oauth-redirect.googleusercontent.com/a/*",  # Gemini
     "https://agent.meta.ai/api/hatch/oauth/callback",  # Meta AI (Muse)
 )
 _WILDCARD_TAIL = re.compile(r"[A-Za-z0-9_-]{1,200}")
