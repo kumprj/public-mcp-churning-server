@@ -295,9 +295,17 @@ account.
 Each Cognito user gets an opaque owner key (`oauth-<hex>`) in `public_mcp_auth.users`; email
 is stored for support only. To give an existing secret-link user their saved cards after
 they sign in, run `bash scripts/link-portfolio.sh` from the repo root on the server (it sets that row's `owner` to
-their secret-link key after safety checks). Chat apps may register only
-the redirect URIs in `OAUTH_REDIRECT_URIS` (default: Claude, ChatGPT's stable and per-connection callbacks, Perplexity, Gemini's `oauth-redirect.googleusercontent.com`, `oauth-redirect-sandbox.googleusercontent.com`, and `oauth-redirect-test.googleusercontent.com` /r/ and /a/ callbacks, Meta AI, and Antigravity's `https://antigravity.google/oauth-callback`; a trailing `*` matches a safe suffix). A refused registration logs `Refused client registration ... redirect URI <scheme://host/path> not allowlisted`, which is the value to add or loopback
-addresses. Claude and Antigravity can also skip registration with a published identity (a Client ID
+their secret-link key after safety checks). Chat apps may register only loopback addresses
+or the redirect URIs in `OAUTH_REDIRECT_URIS`; a trailing `*` matches a safe suffix. The defaults cover:
+
+- Claude, Perplexity, and Meta AI.
+- ChatGPT's stable and per-connection callbacks.
+- Gemini's `/r/` and `/a/` callbacks on `oauth-redirect`, `oauth-redirect-sandbox`, and
+  `oauth-redirect-test.googleusercontent.com`.
+- Antigravity's `https://antigravity.google/oauth-callback`.
+
+A refused registration logs `Refused client registration ... redirect URI <scheme://host/path> not allowlisted`;
+that URI is the value to add. Claude and Antigravity can also skip registration with a published identity (a Client ID
 Metadata Document): the server fetches the document only from `OAUTH_CLIENT_METADATA_HOSTS`
 (default `claude.ai`, `claude.com`, `antigravity.google`), accepts public clients only, and keeps the same
 redirect allowlist. The database role also needs CREATE on the database for the migration (or run

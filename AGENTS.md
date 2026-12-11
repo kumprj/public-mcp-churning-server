@@ -39,8 +39,9 @@ wheel without the backend, so tests must not import `churning_mcp`.
 
 ## Conventions
 
-- **PR descriptions.** Use only `## Summary` (2-5 one-line bullets of what changed and why) and `## Testing`
-  (checks run and their results); no prose paragraphs.
+- **PR descriptions.** Follow `.github/pull_request_template.md`: `## Summary` (2-5 one-line bullets of what
+  changed and why), `## Testing` (checks run and their results), and the `## After merge` checklist; no prose
+  paragraphs.
 
 ## Invariants
 
