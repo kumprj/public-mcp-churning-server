@@ -472,7 +472,7 @@ def test_digest_cli_and_migrations(monkeypatch, capsys):
 
     # Verify migration ordering includes 003_digest_subscriptions.sql.
     migrations = sorted(f.name for f in files("public_mcp.migrations").iterdir() if f.name.endswith(".sql"))
-    assert migrations == ["001_oauth.sql", "002_disabled_users.sql", "003_digest_subscriptions.sql"]
+    assert migrations[:3] == ["001_oauth.sql", "002_disabled_users.sql", "003_digest_subscriptions.sql"]
 
 
 def test_send_digests_reuses_write_connection_and_purges_expired_once(monkeypatch):

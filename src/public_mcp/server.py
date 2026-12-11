@@ -219,6 +219,19 @@ PUBLIC_TOOLS = (
     "get_promotional_offers",
     "sample_recent_documents",
 )
+# The PUBLIC_TOOLS that run semantic search, embeddings, or document scans on the host. Only these take a slot from
+# the host-wide CONCURRENT_RESEARCH_CALLS cap; catalog lookups and calculators answer at once (still under quotas).
+RESEARCH_TOOLS = frozenset(
+    {
+        "search_data_points",
+        "get_document_context",
+        "get_search_coverage",
+        "lookup_retention_playbook",
+        "lookup_shutdown_risk",
+        "lookup_manufactured_spend",
+        "sample_recent_documents",
+    }
+)
 
 
 def assistant_instructions() -> str:
@@ -683,7 +696,8 @@ DELETE = OVERWRITE
 def _build_server(source, owner, tool_limits: limits.ToolLimits, **settings) -> MCPServer:
     """One registry: shared research tools plus owner-scoped tools bound to `owner` (a name or resolver).
 
-    Every tool counts against the owner's quota; research tools also take a slot from the host-wide cap.
+    Every tool counts against the owner's quota; RESEARCH_TOOLS and get_active_offers also take a slot from the
+    host-wide cap.
     """
     current_owner = _owner_getter(owner)
     mcp = MCPServer(
@@ -701,7 +715,7 @@ def _build_server(source, owner, tool_limits: limits.ToolLimits, **settings) -> 
         mcp.add_tool(tool_limits.wrap(fn, current_owner, research=research), annotations=annotations)
 
     for name in PUBLIC_TOOLS:
-        add(_safe_tool_error(getattr(source, name)), source.READ_ONLY, research=True)
+        add(_safe_tool_error(getattr(source, name)), source.READ_ONLY, research=name in RESEARCH_TOOLS)
     add(portfolio_tool(owner), source.READ_ONLY)
     programs, read_balances, save_balance = balance_tools(owner)
     add(programs, source.READ_ONLY)

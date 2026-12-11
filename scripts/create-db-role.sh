@@ -20,7 +20,7 @@ require_db
 
 ROLE=public_mcp
 # Backend tables this server never needs: personal finance data and pipeline internals.
-PERSONAL_TABLES="transactions transaction_imports inquiries digest_sent pipeline_jobs schema_migrations search_misses assessment_batches"
+PERSONAL_TABLES="transactions transaction_imports inquiries digest_sent pipeline_jobs schema_migrations search_misses assessment_batches assessment_failures"
 ROTATE=false
 [[ "${1:-}" == "--rotate" ]] && ROTATE=true
 

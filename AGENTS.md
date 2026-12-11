@@ -54,7 +54,8 @@ wheel without the backend, so tests must not import `churning_mcp`.
   signed-in registry resolves it per call from the bearer token (`auth.signed_in_owner`). Never accept an owner
   from tool input.
 - **Every tool is limited.** Register tools through `_build_server`'s `add`, which wraps them in
-  `ToolLimits.wrap` (per-owner quota; research tools also take a concurrency slot). Writes need a storage cap.
+  `ToolLimits.wrap` (per-owner quota; tools in `RESEARCH_TOOLS` and `get_active_offers` also take a concurrency
+  slot, so add a new search-heavy public tool there). Writes need a storage cap.
 - **Least privilege.** The server's `public_mcp` role can't read personal backend tables. A new research table
   needs `scripts/create-db-role.sh` re-run; a new personal table must be added to its `PERSONAL_TABLES`.
 - **Tokens are stored hashed.** Auth codes, access and refresh tokens, login states, and digest unsubscribe
