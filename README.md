@@ -430,17 +430,22 @@ Credit card rewards research relies on unstructured community discussions (Reddi
 - **Evidence grounding:** By fetching and reranking dated community evidence on demand, the assistant grounds answers in real data points rather than relying on stale or hallucinated model training data.
 
 ### Data quality
-- **AI labels:** Each night Claude Sonnet labels likely data points in a half-price batch: category (data point,
-  news, discussion, question, satire, spam, off topic), card, outcome, dated claims, and a one-line summary. Search
-  results carry the label as `assessment`, and ranking uses it to push down satire, spam, and questions. Labels are
+- **AI labels:** Each night Gemini 4 Hydrogen labels up to 400 likely data points on the Gemini API free tier, 10 per
+  request: category (data point, news, discussion, question, satire, spam, off topic), card, outcome, dated claims,
+  and a one-line summary. If Hydrogen is overloaded, that night's run finishes on Gemini 3.5 Flash Lite. Search results
+  carry the label as `assessment`, and ranking uses it to push down satire, spam, and questions. Labels are
   unverified model output and never change offers or the card catalog.
-- **Second opinion:** Gemini then checks a sample of those labels against the source text, plus the top results of
-  a few standard searches, and queues anything clearly wrong for review (at most 10 a night).
+- **Second opinion:** Gemini 3.5 Flash Lite, a different model from the labeler, then checks a sample of those labels
+  against the source text, plus the top results of a few standard searches, and queues anything clearly wrong for
+  review (at most 10 a night).
+- **Free-tier usage:** requests and tokens are logged per day and model, along with where a free daily limit was hit,
+  and shown in the nightly quality report.
 - **User reports:** `report_outdated` adds to the same review queue. Each account can have 50 open reports, and its
   identity is stored only as a hash.
 - **Search misses and checks:** Searches that find little are logged as known concepts only (no raw wording, no
   account), and nightly checks flag stale syncs, quiet subreddits, embedding backlogs, and unverified catalog fees.
-- Only public Reddit and blog text is sent to the model providers; portfolios and balances never are.
+- Only public Reddit and blog text is sent to Gemini, since free-tier prompts may be used by Google; portfolios
+  and balances never are.
 
 > [!NOTE]
 > The full data ingestion pipeline, Arctic Shift sync, GPU-accelerated Ollama embedding workers, and `pgvector` database schema are hosted in the private `churning-mcp` backend repository.
