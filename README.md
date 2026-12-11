@@ -124,6 +124,7 @@ benefits you use aren't saved, so mention them when asked.
 | What are people saying about Fluz and Taekus debit loops? | How loops work, risks, and the newest manufactured-spending reports. |
 | What gets people shut down by Amex? | Do's and don'ts plus recent community reports, with dates. |
 | What are people reporting about Amex retention offers? | Recent Reddit and blog data points, with links and dates. |
+| That Sapphire Reserve fee is out of date. | The newer figure from the web, and a flag on the stale data for review. |
 | Subscribe me to the daily churning digest email. | Emails daily Reddit, blog, and Amex NLL updates to your signed-in email, personalized with 5/24 status, anniversaries, and blog highlights if you save cards. |
 
 Answers cite dated sources. Offers and rules change, so confirm with the issuer before
@@ -188,6 +189,8 @@ When the credentials page asks, enter only the secret part of the URL.
 | `lookup_retention_playbook`, `lookup_reconsideration_guide`, `lookup_shutdown_risk` | Retention, reconsideration, and account-shutdown guidance with community data points. |
 | `get_cabin_products` | Premium cabin seats by airline and aircraft, layout ratings, seat tips, and aeroLOPA seat-map links. |
 | `simulate_manufactured_spend_fees`, `lookup_manufactured_spend` | Fee math, debit-loop mechanics and risks, and recent manufactured-spending reports. |
+| `report_outdated` | Flags a source, catalog card, or tracked offer as outdated or wrong. Reports wait for a person to review; nothing changes automatically. |
+| `sample_recent_documents` | A random sample of recently ingested sources with their AI label and embedding status, for spot checks. |
 
 Starter prompts: `getting_started`, `build_portfolio`, `next_card`,
 `evaluate_redemption`.
@@ -425,6 +428,19 @@ Credit card rewards research relies on unstructured community discussions (Reddi
   $$\text{RRF Score} = \frac{1}{60 + \text{Rank}_{\text{semantic}}} + \frac{1}{60 + \text{Rank}_{\text{keyword}}}$$
   This ensures results capture conceptual intent while preserving exact matches for card names, bonus amounts, and alphanumeric terms.
 - **Evidence grounding:** By fetching and reranking dated community evidence on demand, the assistant grounds answers in real data points rather than relying on stale or hallucinated model training data.
+
+### Data quality
+- **AI labels:** Each night Claude Sonnet labels likely data points in a half-price batch: category (data point,
+  news, discussion, question, satire, spam, off topic), card, outcome, dated claims, and a one-line summary. Search
+  results carry the label as `assessment`, and ranking uses it to push down satire, spam, and questions. Labels are
+  unverified model output and never change offers or the card catalog.
+- **Second opinion:** Gemini then checks a sample of those labels against the source text, plus the top results of
+  a few standard searches, and queues anything clearly wrong for review (at most 10 a night).
+- **User reports:** `report_outdated` adds to the same review queue. Each account can have 50 open reports, and its
+  identity is stored only as a hash.
+- **Search misses and checks:** Searches that find little are logged as known concepts only (no raw wording, no
+  account), and nightly checks flag stale syncs, quiet subreddits, embedding backlogs, and unverified catalog fees.
+- Only public Reddit and blog text is sent to the model providers; portfolios and balances never are.
 
 > [!NOTE]
 > The full data ingestion pipeline, Arctic Shift sync, GPU-accelerated Ollama embedding workers, and `pgvector` database schema are hosted in the private `churning-mcp` backend repository.
