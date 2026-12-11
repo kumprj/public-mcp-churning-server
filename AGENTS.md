@@ -18,6 +18,7 @@ editable via `[tool.uv.sources]` as the optional `backend` extra. Its only schem
 | `src/public_mcp/auth.py` | OAuth authorization server delegating login to Cognito, Postgres auth store, migrations. |
 | `src/public_mcp/digest.py` | Opt-in subscriber daily digest (`public-mcp-digest`), per-owner personalization/dedupe, `/digest/unsubscribe`. |
 | `src/public_mcp/limits.py` | Per-IP HTTP rate limits, per-owner tool quotas, research concurrency cap. |
+| `src/public_mcp/metrics.py` | Best-effort CloudWatch `RegisteredClients` metric publishing. |
 | `infra/cognito.yaml` | Cognito pool, Google IdP, app client, pre-signup Lambda (inline; tested by `tests/test_presignup.py`). |
 | `scripts/` | Admin scripts run on the server (`_db.sh` helpers; bash 3.2 compatible for macOS and Git Bash). |
 | `src/public_mcp/onboarding.py` | Starter prompts. No credentials or DB access. |
@@ -34,8 +35,13 @@ uv run public-mcp   # serve locally; needs .env (see .env.example)
 ```
 
 `main` is protected: changes merge only by PR once the `build-and-test` CI check passes. CI installs the built
-wheel without the backend, so tests must not import `churning_mcp`. Write PR descriptions as a short bullet
-list of what changed and why.
+wheel without the backend, so tests must not import `churning_mcp`.
+
+## Conventions
+
+- **PR descriptions.** Follow `.github/pull_request_template.md`: `## Summary` (2-5 one-line bullets of what
+  changed and why), `## Testing` (checks run and their results), and the `## After merge` checklist; no prose
+  paragraphs.
 
 ## Invariants
 

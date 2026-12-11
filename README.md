@@ -97,9 +97,9 @@ Then say **Show me my saved portfolio** to check.
 
 An approximate date is saved as the first of that month (January 1 for a year alone),
 and the assistant tells you it's an estimate. Closer dates mean more accurate timing
-advice. To change a saved card later (fee, notes, opening or closing date), just ask:
-*"Update my Amex Gold: I closed it in June 2026."* Deleting a card entirely needs the
-maintainer.
+advice. To change or remove a saved card later (fee, notes, opening or closing date, or deleting a card added by
+mistake), just ask: *"Update my Amex Gold: I closed it in June 2026."* or *"Delete the Amex Gold I added
+by mistake."*
 
 You can also save points totals: **Save my Chase Ultimate Rewards balance as 80,000
 points.** A new amount replaces the old one. These are numbers you report, not a live
@@ -171,11 +171,20 @@ When the credentials page asks, enter only the secret part of the URL.
 | `get_portfolio` | Reads this connection's cards. |
 | `add_portfolio_card` | Saves a card the user supplies. A matching issuer, product, and opening date (case-insensitive) returns the existing card unchanged. Saves are serialized per owner and commit one card at a time. |
 | `update_portfolio_card` | Updates fields (annual fee, notes, opening date estimate, closure date) on an existing card. |
+| `delete_portfolio_card` | Permanently removes a card from this connection's portfolio. |
 | `get_point_balances` | Reads this connection's points totals and their dates. |
 | `set_point_balance` | Replaces one program's total; rejected if a newer-dated balance exists. |
 | `list_point_programs` | Lists supported program codes. |
 | `get_digest_subscription` | Checks whether this signed-in account is subscribed to daily digest emails. |
 | `set_digest_subscription` | Opts this signed-in account in or out of daily digest emails. |
+| `check_chase_5_24` | Chase 5/24 status from the saved portfolio, including drop-off dates. |
+| `evaluate_card_application_rules` | Checks the saved portfolio against issuer velocity and card-limit rules. |
+| `get_next_card_recommendation` | Ranks tracked offers by first-year net value against the saved portfolio. |
+| `plan_application_roadmap` | Month-by-month 5/24 slot projection and suggested application order. |
+| `evaluate_card_renewal` | Evaluates whether to keep, ask for retention, or downgrade a saved card. |
+| `find_transfer_routes` | Lists bank currencies that transfer to an airline or hotel program, with ratios. |
+| `get_upcoming_deadlines` | Upcoming minimum-spend deadlines, annual-fee anniversaries, and 5/24 drop-offs. |
+| `get_active_offers` | Infers currently available sign-up bonuses from recent mentions and tracked offers. |
 | `lookup_card_details` | Standard details, annual fees and fee history, business status, and 5/24 reporting for ~95 cards. |
 | `search_card_offers`, `get_offer_history` | Tracked sign-up offers, historic highs, and recorded offer changes. |
 | `evaluate_point_valuation`, `estimate_award_redemption_value`, `get_award_booking_window` | Transfer-partner values by airline and hotel, redemption value, and when awards open. |
@@ -187,7 +196,7 @@ When the credentials page asks, enter only the secret part of the URL.
 | `sample_recent_documents` | A random sample of recently ingested sources with their AI label and embedding status, for spot checks. |
 
 Starter prompts: `getting_started`, `build_portfolio`, `next_card`,
-`evaluate_redemption`.
+`evaluate_redemption`, `annual_fee_review`, `can_i_get`, `whats_coming_up`.
 
 ## Self-hosting
 
@@ -286,11 +295,19 @@ account.
 Each Cognito user gets an opaque owner key (`oauth-<hex>`) in `public_mcp_auth.users`; email
 is stored for support only. To give an existing secret-link user their saved cards after
 they sign in, run `bash scripts/link-portfolio.sh` from the repo root on the server (it sets that row's `owner` to
-their secret-link key after safety checks). Chat apps may register only
-the redirect URIs in `OAUTH_REDIRECT_URIS` (default: Claude, ChatGPT's stable and per-connection callbacks, Perplexity, Gemini's `oauth-redirect.googleusercontent.com` /r/ and /a/ callbacks, and Meta AI; a trailing `*` matches a safe suffix). A refused registration logs `Refused client registration ... redirect URI <scheme://host/path> not allowlisted`, which is the value to add or loopback
-addresses. Claude can also skip registration with its published identity (a Client ID
+their secret-link key after safety checks). Chat apps may register only loopback addresses
+or the redirect URIs in `OAUTH_REDIRECT_URIS`; a trailing `*` matches a safe suffix. The defaults cover:
+
+- Claude, Perplexity, and Meta AI.
+- ChatGPT's stable and per-connection callbacks.
+- Gemini's `/r/` and `/a/` callbacks on `oauth-redirect`, `oauth-redirect-sandbox`, and
+  `oauth-redirect-test.googleusercontent.com`.
+- Antigravity's `https://antigravity.google/oauth-callback`.
+
+A refused registration logs `Refused client registration ... redirect URI <scheme://host/path> not allowlisted`;
+that URI is the value to add. Claude and Antigravity can also skip registration with a published identity (a Client ID
 Metadata Document): the server fetches the document only from `OAUTH_CLIENT_METADATA_HOSTS`
-(default `claude.ai`, `claude.com`), accepts public clients only, and keeps the same
+(default `claude.ai`, `claude.com`, `antigravity.google`), accepts public clients only, and keeps the same
 redirect allowlist. The database role also needs CREATE on the database for the migration (or run
 it as an owner role), then SELECT, INSERT, UPDATE, and DELETE on `public_mcp_auth` tables.
 A refused sign-in start logs `Refused authorization (<error>): ...` with the client ID, redirect, resource, and
@@ -301,7 +318,7 @@ scope the app asked for (no query strings, state, or PKCE values), for apps that
 The OAuth server publishes the current registered-client count to CloudWatch on startup
 and after each registration (`ChurningMCP / RegisteredClients`, in `us-east-1`). Its AWS
 credentials need `cloudwatch:PutMetricData` for that namespace. Publishing failures are
-logged without interrupting sign-in. Restart the desktop server after deploying this
+logged without interrupting sign-in. Restart the server after deploying this
 change so CloudWatch receives the initial count.
 
 Two CloudWatch alarms are configured in `us-east-1`: 4,000 clients sends a warning to
@@ -394,8 +411,8 @@ CI builds the wheel and sdist, installs the wheel, and runs the unit tests with 
 backend and database mocked. It needs no secrets. Changes to `infra/cognito.yaml`
 deploy to the existing `churning-mcp-auth` stack after merging to `main`; the deploy
 workflow uses GitHub OIDC and retains the stack's existing parameters, including the
-Google client secret. It does not restart the desktop server, migrate the database,
-or deploy code and the public webpage. Database permissions and tunnel connectivity
+Google client secret. It does not restart the host server, migrate the database,
+or deploy server code (the public webpage auto-deploys via GitHub Pages). Database permissions and tunnel connectivity
 need separate checks after deployment.
 
 ```text
