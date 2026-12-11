@@ -9,6 +9,7 @@ import base64
 import hashlib
 import html
 import json
+import logging
 import os
 import re
 import secrets
@@ -35,7 +36,7 @@ from mcp.server.auth.provider import (
     TokenError,
     construct_redirect_uri,
 )
-from mcp.server.auth.routes import build_metadata, cors_middleware
+from mcp.server.auth.routes import build_metadata, cors_middleware, create_protected_resource_routes
 from mcp.server.auth.settings import AuthSettings
 from mcp.server.mcpserver.exceptions import ToolError
 from mcp.shared.auth import OAuthClientInformationFull, OAuthToken
@@ -53,6 +54,8 @@ REFRESH_TTL = 30 * 24 * 60 * 60
 CODE_TTL = 5 * 60
 LOGIN_TTL = 10 * 60
 # Ceilings on rows that unauthenticated requests can create, on top of the per-IP rate limits.
+log = logging.getLogger("public_mcp.auth")
+
 MAX_REGISTERED_CLIENTS = 5_000
 MAX_PENDING_LOGINS = 2_000
 
@@ -67,6 +70,7 @@ DEFAULT_REDIRECT_URIS = (
     "https://www.perplexity.ai/rest/connections/oauth_callback",
     "https://enterprise.perplexity.ai/rest/connections/oauth_callback",
     "https://oauth-redirect.googleusercontent.com/r/user_bound_custom-mcp-*",
+    "https://agent.meta.ai/api/hatch/oauth/callback",  # Meta AI (Muse)
 )
 _WILDCARD_TAIL = re.compile(r"[A-Za-z0-9_-]{1,200}")
 _LOOPBACK_HOSTS = {"localhost", "127.0.0.1", "::1"}
@@ -149,10 +153,12 @@ def client_metadata_hosts() -> frozenset[str]:
     return frozenset(hosts)
 
 
-def metadata_route(settings: AuthSettings) -> Route:
-    """Authorization server metadata, as the SDK builds it plus Client ID Metadata Document support.
+def metadata_routes(settings: AuthSettings, resource_name: str) -> list[Route]:
+    """Authorization server and protected resource metadata, replacing the SDK's copies.
 
-    Claude only offers its published identity when both the flag and the public-client "none" method appear.
+    The authorization server document adds Client ID Metadata Document support: Claude only offers its published
+    identity when both the flag and the public-client "none" method appear. The protected resource document adds
+    resource_name (RFC 9728), a display name clients can use instead of deriving one from the hostname.
     """
     metadata = build_metadata(
         settings.issuer_url,
@@ -162,11 +168,20 @@ def metadata_route(settings: AuthSettings) -> Route:
     )
     metadata.client_id_metadata_document_supported = True
     metadata.token_endpoint_auth_methods_supported = ["none", *(metadata.token_endpoint_auth_methods_supported or [])]
-    return Route(
-        "/.well-known/oauth-authorization-server",
-        endpoint=cors_middleware(MetadataHandler(metadata).handle, ["GET", "OPTIONS"]),
-        methods=["GET", "OPTIONS"],
+    resource = create_protected_resource_routes(
+        resource_url=settings.resource_server_url,
+        authorization_servers=[settings.issuer_url],
+        scopes_supported=settings.required_scopes,
+        resource_name=resource_name,
     )
+    return [
+        Route(
+            "/.well-known/oauth-authorization-server",
+            endpoint=cors_middleware(MetadataHandler(metadata).handle, ["GET", "OPTIONS"]),
+            methods=["GET", "OPTIONS"],
+        ),
+        *resource,
+    ]
 
 
 class _PublishedClient(OAuthClientInformationFull):
@@ -466,6 +481,16 @@ class CognitoOAuthProvider:
     async def register_client(self, client_info: OAuthClientInformationFull) -> None:
         for uri in client_info.redirect_uris or ():
             if not is_allowed_redirect(str(uri), self.redirect_uris):
+                # Redirect URIs are public client metadata, not secrets; logging the refused one is how a new chat
+                # app's callback gets onto the allowlist. Query and fragment are dropped.
+                parts = urlsplit(str(uri))
+                log.warning(
+                    "Refused client registration %r: redirect URI %s://%s%s not allowlisted",
+                    (client_info.client_name or "")[:80],
+                    parts.scheme,
+                    parts.netloc[:100],
+                    parts.path[:200],
+                )
                 raise RegistrationError("invalid_redirect_uri", "This redirect URI is not allowed on this server.")
         if await self._store("count", "client") >= MAX_REGISTERED_CLIENTS:
             raise RegistrationError(

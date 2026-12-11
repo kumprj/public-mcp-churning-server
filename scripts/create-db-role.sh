@@ -8,7 +8,7 @@
 #
 # Safe to re-run: it re-applies grants (do this after backend migrations add research tables). The role gets:
 #   read-only access to backend tables, except the personal ones below; insert/update on cards and
-#   point_balances; ownership of the public_mcp_auth schema (so public-mcp-migrate keeps working);
+#   point_balances, and delete on cards (card_credits rows cascade as the table owner); ownership of the public_mcp_auth schema (so public-mcp-migrate keeps working);
 #   a 15s statement timeout, 30s idle-in-transaction timeout, 5s lock timeout, and at most 20 connections.
 
 set -euo pipefail
@@ -54,6 +54,7 @@ GRANT SELECT ON ALL TABLES IN SCHEMA public TO :\"role\";
 SELECT format('REVOKE ALL ON TABLE public.%I FROM %I', tablename, :'role')
   FROM pg_tables WHERE schemaname = 'public' AND tablename = ANY (:'personal'::text[]) \\gexec
 GRANT INSERT, UPDATE ON public.cards, public.point_balances TO :\"role\";
+GRANT DELETE ON public.cards TO :\"role\";
 SELECT format('GRANT USAGE ON SEQUENCE %s TO %I', pg_get_serial_sequence('public.cards', 'id'), :'role')
   WHERE pg_get_serial_sequence('public.cards', 'id') IS NOT NULL \\gexec
 SELECT format('ALTER SCHEMA public_mcp_auth OWNER TO %I', :'role')

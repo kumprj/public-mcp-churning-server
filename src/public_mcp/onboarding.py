@@ -41,6 +41,27 @@ STARTER_PROMPTS = {
         "Use get_point_balances when my available points matter, noting the recorded dates. "
         "Explain the assumptions and tradeoffs without requiring portfolio setup first.",
     ),
+    "annual_fee_review": (
+        "Review an upcoming annual fee",
+        "Help me decide whether to keep, downgrade, or ask for a retention offer on a card with an annual fee "
+        "coming up. Read get_portfolio and get_upcoming_deadlines to find the card and date, or ask which card. "
+        "Use evaluate_card_renewal for the fee against credits and product-change options, and "
+        "lookup_retention_playbook for recent dated retention data points. Give a recommendation with its "
+        "assumptions, and remind me that anniversary dates are estimates.",
+    ),
+    "can_i_get": (
+        "Check if I can get a card",
+        "Ask which card I'm considering if I haven't said. Read get_portfolio, then use "
+        "evaluate_card_application_rules and check_chase_5_24 to check issuer rules against my saved cards, and "
+        "get_active_offers for the current bonus with its evidence dates. Say which rules pass, fail, or can't be "
+        "checked from my saved data. Never promise approval or bonus eligibility, and relay the offer disclaimer.",
+    ),
+    "whats_coming_up": (
+        "What's coming up",
+        "Summarize what needs my attention soon. Use get_upcoming_deadlines for the next 60 days (minimum-spend "
+        "deadlines, annual-fee anniversaries, 5/24 drop-offs) and check_chase_5_24. Group by date and suggest one "
+        "next step for each. If I have no saved cards, say so and offer to set up my portfolio.",
+    ),
 }
 
 

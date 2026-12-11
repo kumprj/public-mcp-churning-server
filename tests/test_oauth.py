@@ -181,6 +181,7 @@ def test_metadata_and_unauthenticated_requests(client):
     resource = client.get("/.well-known/oauth-protected-resource/mcp").json()
     assert resource["resource"] == f"{BASE}/mcp"
     assert resource["authorization_servers"] == [BASE]
+    assert resource["resource_name"] == "Churning"  # what chat apps list the connector as, not the hostname
     response = client.post("/mcp", headers=HEADERS, json={"jsonrpc": "2.0", "id": 1, "method": "tools/list"})
     assert response.status_code == 401
     assert "oauth-protected-resource/mcp" in response.headers["www-authenticate"]
@@ -261,6 +262,13 @@ def test_registration_rejects_unlisted_redirects(client, redirect_uri):
     assert response.json()["error"] == "invalid_redirect_uri"
 
 
+def test_refused_redirect_is_logged_without_query(client, caplog):
+    with caplog.at_level("WARNING", logger="public_mcp.auth"):
+        assert register(client, GEMINI + "/r/new_shape.example?state=secret-ish").status_code == 400
+    assert GEMINI + "/r/new_shape.example" in caplog.text
+    assert "secret-ish" not in caplog.text
+
+
 @pytest.mark.parametrize(
     "redirect_uri",
     [
@@ -268,6 +276,7 @@ def test_registration_rejects_unlisted_redirects(client, redirect_uri):
         "https://chatgpt.com/connector/oauth/3f2a1b4c-5678-90ab-cdef-1234567890ab",
         "https://www.perplexity.ai/rest/connections/oauth_callback",
         "https://enterprise.perplexity.ai/rest/connections/oauth_callback",
+        "https://agent.meta.ai/api/hatch/oauth/callback",
         GEMINI + "/r/user_bound_custom-mcp-1c0d36c88983d5e09b17fcee",
         GEMINI + "/r/user_bound_custom-mcp-1234567890-mcp_example_com",
     ],

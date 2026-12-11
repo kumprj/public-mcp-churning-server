@@ -47,8 +47,20 @@ def isolated_backend(monkeypatch):
             )
         ],
         update_card=unavailable,
+        delete_card=unavailable,
     )
     monkeypatch.setattr(server, "_cards_backend", lambda: cards)
+    insights = SimpleNamespace(
+        five_24=unavailable,
+        application_rules=unavailable,
+        next_card_recommendation=unavailable,
+        application_roadmap=unavailable,
+        card_renewal=unavailable,
+        transfer_routes=unavailable,
+        deadlines=unavailable,
+        active_offers=unavailable,
+    )
+    monkeypatch.setattr(server, "_insights_backend", lambda: insights)
     monkeypatch.setattr(server, "load_dotenv", lambda *args, **kwargs: None)
     monkeypatch.setattr(digest, "_database_backend", lambda: database)
     monkeypatch.setattr(digest, "load_dotenv", lambda *args, **kwargs: None)
