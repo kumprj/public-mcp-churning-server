@@ -584,3 +584,84 @@ def test_report_outdated_binds_the_owner_and_sanitizes_errors(monkeypatch):
         assert long.json()["result"]["isError"]
     assert calls[0] == ("bob", "card", "Gold Card", "outdated", "Fee is $325 now")
     assert [c[0] for c in calls] == ["bob", "alice", "alice"]
+
+
+def test_public_tools_database_error_sanitization(monkeypatch):
+    import psycopg
+
+    from public_mcp import server
+
+    backend = server._research_backend()
+
+    def search_card_offers(query: str) -> dict:
+        """Search card offers in the catalog."""
+        raise psycopg.OperationalError("postgresql://user:secretpw@db.internal:5432/prod")
+
+    monkeypatch.setattr(backend, "search_card_offers", search_card_offers)
+    monkeypatch.setenv("MCP_SECRET_SLUGS", '{"alice": "' + A + '"}')
+    with TestClient(create_app(funnel_host="example.ts.net"), base_url="https://example.ts.net") as client:
+        tools = {t["name"]: t for t in rpc(client, A, "tools/list").json()["result"]["tools"]}
+        assert tools["search_card_offers"]["description"] == "Search card offers in the catalog."
+        assert "query" in tools["search_card_offers"]["inputSchema"]["properties"]
+
+        res = rpc(
+            client,
+            A,
+            "tools/call",
+            {"name": "search_card_offers", "arguments": {"query": "sapphire"}},
+        ).json()["result"]
+        assert res["isError"]
+        text = res["content"][0]["text"]
+        assert "Could not complete the request. Please try again later." in text
+        for leaked in ("secretpw", "db.internal", "postgresql", "5432"):
+            assert leaked not in text
+
+
+def test_add_card_reuses_pooled_connection(monkeypatch):
+    from datetime import date
+    from decimal import Decimal
+
+    from public_mcp.server import _database_backend, add_card_tool
+
+    db = _database_backend()
+    connect_calls = 0
+    commits = 0
+
+    class Conn:
+        closed = False
+        broken = False
+        autocommit = False
+
+        def execute(self, sql, params=()):
+            self.result = {"id": 1, "issuer": "Chase", "product": "Sapphire", "opened_on": date(2024, 1, 1)}
+            if sql.startswith("SELECT count"):
+                self.result = {"n": 0}
+            elif sql.startswith("SELECT id"):
+                self.result = None
+            return self
+
+        def fetchone(self):
+            return self.result
+
+        def commit(self):
+            nonlocal commits
+            commits += 1
+
+        def rollback(self):
+            pass
+
+        def close(self):
+            self.closed = True
+
+    def connect(**kwargs):
+        nonlocal connect_calls
+        connect_calls += 1
+        return Conn()
+
+    monkeypatch.setattr(db, "connect", connect)
+    tool = add_card_tool("alice")
+    args = ("Chase", "Sapphire", date(2024, 1, 1), Decimal(95), False, True)
+    assert tool(*args)["status"] == "saved"
+    assert tool(*args)["status"] == "saved"
+    assert connect_calls == 1
+    assert commits == 2

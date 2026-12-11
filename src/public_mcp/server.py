@@ -1,5 +1,6 @@
 """Public, shared-data-only HTTP adapter for the sibling churning-mcp project."""
 
+import functools
 import importlib.metadata
 import json
 import os
@@ -24,7 +25,7 @@ from starlette.middleware import Middleware
 from starlette.responses import JSONResponse
 from starlette.routing import Mount, Route
 
-from public_mcp import auth, digest, limits, metrics
+from public_mcp import auth, db_pool, digest, limits, metrics
 from public_mcp.onboarding import register_starter_prompts
 
 
@@ -184,6 +185,19 @@ def balance_tools(owner):
     return list_point_programs, get_point_balances, set_point_balance
 
 
+def _safe_tool_error(fn):
+    """Wrap a tool function so raw psycopg errors become a generic ToolError."""
+
+    @functools.wraps(fn)
+    def wrapped(*args, **kwargs):
+        try:
+            return fn(*args, **kwargs)
+        except psycopg.Error:
+            raise ToolError("Could not complete the request. Please try again later.") from None
+
+    return wrapped
+
+
 # Explicit registration: upstream additions can never silently expose personal data.
 PUBLIC_TOOLS = (
     "search_card_offers",
@@ -296,7 +310,7 @@ def add_card_tool(owner):
         _validate_annual_fee(annual_fee)
         owner = current_owner()
         try:
-            with _database_backend().connect(read_only=False) as conn:
+            with db_pool.pooled_connection(_database_backend(), read_only=False) as conn:
                 # Serialize saves for this owner, including concurrent retries.
                 conn.execute(
                     "SELECT pg_advisory_xact_lock(hashtext(%s))",
@@ -590,7 +604,7 @@ def digest_tools(owner):
         """Check whether this signed-in account is subscribed to the daily Churning digest email."""
         owner_id = current_owner()
         try:
-            with _database_backend().connect(read_only=True) as conn:
+            with db_pool.pooled_connection(_database_backend(), read_only=True) as conn:
                 user = conn.execute(
                     "SELECT email IS NOT NULL AS has_email, digest_enabled, disabled_at IS NOT NULL AS disabled "
                     "FROM public_mcp_auth.users WHERE owner = %s",
@@ -627,7 +641,7 @@ def digest_tools(owner):
         """
         owner_id = current_owner()
         try:
-            with _database_backend().connect(read_only=False) as conn:
+            with db_pool.pooled_connection(_database_backend(), read_only=False) as conn:
                 user = conn.execute(
                     "SELECT email IS NOT NULL AS has_email, disabled_at IS NOT NULL AS disabled "
                     "FROM public_mcp_auth.users WHERE owner = %s",
@@ -687,7 +701,7 @@ def _build_server(source, owner, tool_limits: limits.ToolLimits, **settings) -> 
         mcp.add_tool(tool_limits.wrap(fn, current_owner, research=research), annotations=annotations)
 
     for name in PUBLIC_TOOLS:
-        add(getattr(source, name), source.READ_ONLY, research=True)
+        add(_safe_tool_error(getattr(source, name)), source.READ_ONLY, research=True)
     add(portfolio_tool(owner), source.READ_ONLY)
     programs, read_balances, save_balance = balance_tools(owner)
     add(programs, source.READ_ONLY)
@@ -805,7 +819,11 @@ def create_app(slug=None, funnel_host=None, port=None, oauth_provider=None, tool
                 await stack.enter_async_context(child.router.lifespan_context(child))
             if oauth_provider:
                 await oauth_provider.publish_client_count()
-            yield
+            try:
+                yield
+            finally:
+                if oauth_provider and hasattr(oauth_provider.store, "close"):
+                    oauth_provider.store.close()
 
     async def health_check(request):
         return JSONResponse({"status": "ok"})
