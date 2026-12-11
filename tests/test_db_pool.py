@@ -180,3 +180,47 @@ def test_postgres_auth_store_reuses_pooled_connection():
     assert created[0].commits == 4
     store.close()
     assert created[0].closed
+
+
+def test_connection_pool_closes_connections_idle_too_long():
+    created = []
+
+    def factory():
+        c = FakeDbConn()
+        created.append(c)
+        return c
+
+    pool = ConnectionPool(factory, max_size=2, max_idle=0.01)
+    with pool.connection():
+        pass
+    time.sleep(0.02)
+    with pool.connection():
+        pass
+    assert len(created) == 2
+    assert created[0].closed
+
+
+def test_pool_size_defaults_small_and_reads_env(monkeypatch):
+    from public_mcp import db_pool
+
+    monkeypatch.delenv("DB_POOL_SIZE", raising=False)
+    assert db_pool.pool_size_from_env() == 2
+    monkeypatch.setenv("DB_POOL_SIZE", "5")
+    assert db_pool.pool_size_from_env() == 5
+    monkeypatch.setenv("DB_POOL_SIZE", "nope")
+    assert db_pool.pool_size_from_env() == 2
+
+
+def test_get_pool_is_stable_for_bound_methods():
+    from public_mcp import db_pool
+
+    class Backend:
+        def connect(self, *, read_only=False):
+            return FakeDbConn()
+
+    backend = Backend()
+    first = db_pool.get_pool(backend, read_only=True)
+    assert db_pool.get_pool(backend, read_only=True) is first
+    assert db_pool.get_pool(backend, read_only=False) is not first
+    db_pool.close_all_pools()
+    assert db_pool.get_pool(backend, read_only=True) is not first

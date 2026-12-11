@@ -617,6 +617,39 @@ def test_public_tools_database_error_sanitization(monkeypatch):
             assert leaked not in text
 
 
+@pytest.mark.parametrize("name", PUBLIC_TOOLS)
+@pytest.mark.parametrize(
+    "error",
+    [
+        "OperationalError",  # connection failure
+        "QueryCanceled",  # statement_timeout on the public_mcp role
+        "UndefinedTable",  # schema drift
+    ],
+)
+def test_every_public_tool_sanitizes_database_errors(monkeypatch, name, error):
+    import psycopg
+    import psycopg.errors
+
+    from public_mcp import server
+
+    exc_type = getattr(psycopg, error, None) or getattr(psycopg.errors, error)
+
+    def failing() -> dict:
+        """Test double that fails like the database would."""
+        raise exc_type("postgresql://user:secretpw@db.internal:5432/prod for owner alice")
+
+    failing.__name__ = name
+    monkeypatch.setattr(server._research_backend(), name, failing)
+    monkeypatch.setenv("MCP_SECRET_SLUGS", '{"alice": "' + A + '"}')
+    with TestClient(create_app(funnel_host="example.ts.net"), base_url="https://example.ts.net") as client:
+        res = rpc(client, A, "tools/call", {"name": name, "arguments": {}}).json()["result"]
+    assert res["isError"]
+    text = res["content"][0]["text"]
+    assert "Could not complete the request. Please try again later." in text
+    for leaked in ("secretpw", "db.internal", "postgresql", "alice"):
+        assert leaked not in text
+
+
 def test_add_card_reuses_pooled_connection(monkeypatch):
     from datetime import date
     from decimal import Decimal

@@ -14,6 +14,8 @@ import re
 import secrets
 import smtplib
 import sys
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import date, timedelta
 from email.message import EmailMessage
@@ -644,6 +646,16 @@ def _purge_expired_unsubscribe_tokens(conn: Any) -> None:
     conn.execute("DELETE FROM public_mcp_auth.digest_tokens WHERE expires_at < now()")
 
 
+@contextmanager
+def _write_conn(conn: Any) -> Iterator[Any]:
+    """Use the caller's connection if given, otherwise borrow a pooled read-write one."""
+    if conn is not None:
+        yield conn
+    else:
+        with pooled_connection(_database_backend(), read_only=False) as write_conn:
+            yield write_conn
+
+
 def _issue_unsubscribe_token(owner: str, *, conn: Any = None) -> tuple[str, str]:
     token = secrets.token_urlsafe(32)
     token_hash = _hash(token)
@@ -652,21 +664,15 @@ def _issue_unsubscribe_token(owner: str, *, conn: Any = None) -> tuple[str, str]
         "VALUES (%s, %s, now() + make_interval(days => %s))"
     )
     params = (token_hash, owner, UNSUBSCRIBE_TTL_DAYS)
-    if conn is not None:
-        conn.execute(sql, params)
-    else:
-        with pooled_connection(_database_backend(), read_only=False) as write_conn:
-            write_conn.execute(sql, params)
+    with _write_conn(conn) as c:
+        c.execute(sql, params)
     return token, token_hash
 
 
 def _revoke_unsubscribe_token(token_hash: str, *, conn: Any = None) -> None:
     sql = "DELETE FROM public_mcp_auth.digest_tokens WHERE token_hash = %s"
-    if conn is not None:
-        conn.execute(sql, (token_hash,))
-    else:
-        with pooled_connection(_database_backend(), read_only=False) as write_conn:
-            write_conn.execute(sql, (token_hash,))
+    with _write_conn(conn) as c:
+        c.execute(sql, (token_hash,))
 
 
 def _record_sent(owner: str, urls: list[str], *, conn: Any = None) -> None:
@@ -674,11 +680,8 @@ def _record_sent(owner: str, urls: list[str], *, conn: Any = None) -> None:
         return
     sql = "INSERT INTO public_mcp_auth.digest_sent (owner, url) VALUES (%s, %s) ON CONFLICT DO NOTHING"
     rows = [(owner, u) for u in urls]
-    if conn is not None:
-        conn.cursor().executemany(sql, rows)
-    else:
-        with pooled_connection(_database_backend(), read_only=False) as write_conn:
-            write_conn.cursor().executemany(sql, rows)
+    with _write_conn(conn) as c:
+        c.cursor().executemany(sql, rows)
 
 
 def send_digests(

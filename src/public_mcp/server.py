@@ -824,6 +824,7 @@ def create_app(slug=None, funnel_host=None, port=None, oauth_provider=None, tool
             finally:
                 if oauth_provider and hasattr(oauth_provider.store, "close"):
                     oauth_provider.store.close()
+                db_pool.close_all_pools()
 
     async def health_check(request):
         return JSONResponse({"status": "ok"})
