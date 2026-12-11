@@ -169,7 +169,7 @@ When the credentials page asks, enter only the secret part of the URL.
 | Tool | Purpose |
 | --- | --- |
 | `get_portfolio` | Reads this connection's cards. |
-| `add_portfolio_card` | Saves a card the user supplies. A matching issuer, product, and opening date (case-insensitive) returns the existing card unchanged. Saves are serialized per owner and commit one card at a time. |
+| `add_portfolio_card` | Saves a card the user supplies, optionally with its sign-up bonus, minimum spend, and notes. Names are saved as the card catalog spells them when unambiguous. A matching issuer, product, and opening date (case-insensitive) returns the existing card unchanged. Saves are serialized per owner and commit one card at a time. |
 | `update_portfolio_card` | Updates fields (annual fee, notes, opening date estimate, closure date) on an existing card. |
 | `delete_portfolio_card` | Permanently removes a card from this connection's portfolio. |
 | `get_point_balances` | Reads this connection's points totals and their dates. |
@@ -188,7 +188,7 @@ When the credentials page asks, enter only the secret part of the URL.
 | `lookup_card_details` | Standard details, annual fees and fee history, business status, and 5/24 reporting for ~95 cards. |
 | `search_card_offers`, `get_offer_history` | Tracked sign-up offers, historic highs, and recorded offer changes. |
 | `evaluate_point_valuation`, `estimate_award_redemption_value`, `get_award_booking_window` | Transfer-partner values by airline and hotel, redemption value, and when awards open. |
-| `search_data_points`, `get_document`, `get_document_context`, `get_search_coverage` | Dated Reddit, blog, and wiki evidence search. |
+| `search_data_points`, `get_document`, `get_document_context`, `get_search_coverage` | Dated Reddit, blog, and wiki evidence search. `get_document` pages long bodies (`offset`, `max_chars`, default 12,000 characters). |
 | `lookup_retention_playbook`, `lookup_reconsideration_guide`, `lookup_shutdown_risk` | Retention, reconsideration, and account-shutdown guidance with community data points. |
 | `get_cabin_products` | Premium cabin seats by airline and aircraft, layout ratings, seat tips, and aeroLOPA seat-map links. |
 | `simulate_manufactured_spend_fees`, `lookup_manufactured_spend` | Fee math, debit-loop mechanics and risks, and recent manufactured-spending reports. |
@@ -249,6 +249,8 @@ tailscale funnel status
 
 An unauthenticated health probe is available at `GET /health` (returning `{"status": "ok"}`)
 for load balancers, container watchdogs, and tunnel monitoring without requiring a secret URL.
+`GET /ready` also checks Postgres (`SELECT 1`, cached 5 seconds) and returns `503 {"status": "unavailable"}`
+while the database is unreachable; use it for uptime alerts. Unlike `/health`, it is rate limited.
 
 See the [Tailscale Funnel docs](https://tailscale.com/docs/reference/tailscale-cli/funnel)
 for setup. With OAuth configured, everyone connects to `https://<FUNNEL_HOST>/mcp`
