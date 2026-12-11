@@ -61,6 +61,7 @@ def isolated_backend(monkeypatch):
         active_offers=unavailable,
     )
     monkeypatch.setattr(server, "_insights_backend", lambda: insights)
+    monkeypatch.setattr(server, "_quality_backend", lambda: SimpleNamespace(report_content=unavailable))
     monkeypatch.setattr(server, "load_dotenv", lambda *args, **kwargs: None)
     monkeypatch.setattr(digest, "_database_backend", lambda: database)
     monkeypatch.setattr(digest, "load_dotenv", lambda *args, **kwargs: None)

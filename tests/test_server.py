@@ -56,6 +56,7 @@ def test_links_and_tools(monkeypatch):
                 "set_point_balance",
                 "get_digest_subscription",
                 "set_digest_subscription",
+                "report_outdated",
             }
 
         assert client.get("/wrong/mcp").status_code == 404
@@ -535,3 +536,51 @@ def test_update_portfolio_card_bonus_and_spend_fields(monkeypatch):
     assert fields["counts_toward_524"] is False and fields["bonus_program"] == "chase_ur"
     assert (fields["msr_amount"], fields["msr_spent"]) == (6000.0, 1250.5)
     assert fields["bonus_received_on"] == date(2026, 11, 1) and fields["msr_deadline"] == date(2027, 2, 1)
+
+
+def test_report_outdated_binds_the_owner_and_sanitizes_errors(monkeypatch):
+    import psycopg
+
+    from public_mcp import server
+
+    calls = []
+
+    def report(owner, kind, target, reason, note):
+        calls.append((owner, kind, target, reason, note))
+        if target == "boom":
+            raise psycopg.OperationalError("connection to alice@db failed")
+        if target == "missing":
+            raise ValueError(f"No card matches 'missing' for {owner}")
+        return {"recorded": True, "already_reported": False, "note": "queued"}
+
+    monkeypatch.setattr(server, "_quality_backend", lambda: type("Q", (), {"report_content": staticmethod(report)}))
+    monkeypatch.setenv("MCP_SECRET_SLUGS", '{"alice": "' + A + '", "bob": "' + B + '"}')
+    with TestClient(create_app(funnel_host="example.ts.net"), base_url="https://example.ts.net") as client:
+        tools = {t["name"]: t for t in rpc(client, B, "tools/list").json()["result"]["tools"]}
+        assert tools["report_outdated"]["annotations"]["destructiveHint"] is False
+        args = {"target_kind": "card", "target_id": "  Gold Card ", "note": "Fee is $325 now"}
+        ok = rpc(client, B, "tools/call", {"name": "report_outdated", "arguments": args}).json()
+        assert ok["result"]["structuredContent"]["recorded"] is True
+        boom = rpc(
+            client,
+            A,
+            "tools/call",
+            {"name": "report_outdated", "arguments": {"target_kind": "card", "target_id": "boom"}},
+        ).json()
+        assert boom["result"]["isError"] and "alice" not in boom["result"]["content"][0]["text"]
+        missing = rpc(
+            client,
+            A,
+            "tools/call",
+            {"name": "report_outdated", "arguments": {"target_kind": "card", "target_id": "missing"}},
+        ).json()
+        assert "this portfolio" in missing["result"]["content"][0]["text"]
+        long = rpc(
+            client,
+            A,
+            "tools/call",
+            {"name": "report_outdated", "arguments": {"target_kind": "card", "target_id": "x", "note": "n" * 301}},
+        )
+        assert long.json()["result"]["isError"]
+    assert calls[0] == ("bob", "card", "Gold Card", "outdated", "Fee is $325 now")
+    assert [c[0] for c in calls] == ["bob", "alice", "alice"]
