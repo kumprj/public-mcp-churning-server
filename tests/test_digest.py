@@ -583,3 +583,82 @@ def test_digest_tools_reuse_pooled_connections(monkeypatch):
     set_sub(True)
     set_sub(False)
     assert connect_calls == [True, False]
+
+
+def test_polish_nll_ongoing_compact_promo_offers_preheader_and_word_trim():
+    pool = _sample_pool()
+    pool.nll_offers.append(
+        {
+            "product": "Platinum",
+            "title": "Amex Platinum 175k NLL",
+            "source_url": "https://doc.test/plat-nll",
+            "link_urls": ["https://amex.test/old-plat-link"],
+            "bonus_amount": 175000,
+            "bonus_unit": "points",
+            "spend_amount": 8000,
+            "spend_months": 6,
+            "dated_at": TODAY,
+            "is_new": False,
+        }
+    )
+    pool.promo_offers = [
+        {
+            "issuer": "Chase",
+            "product": "Sapphire Preferred",
+            "is_business": False,
+            "bonus_points": 80000,
+            "bonus_program": "chase_ur",
+            "msr_amount": 4000,
+            "msr_months": 3,
+            "annual_fee": 95,
+            "first_year_fee_waived": False,
+            "historic_high_points": 80000,
+            "source_url": "https://doc.test/csp",
+            "observed_on": TODAY,
+            "expires_on": None,
+        }
+    ]
+    pool.data_points[1]["assessment_outcome"] = "retention_offer"
+    pool.data_points[1]["snippet"] = " ".join(["approved"] * 40)
+
+    data = digest.build_for_owner(pool, [], set())
+    _, text = digest.render_digest(data, TODAY)
+    html = digest.render_digest_html(data, TODAY)
+
+    # New NLL keeps full link_urls; ongoing NLL is compact without repeating link_urls.
+    assert "https://amex.test/nll" in text and "https://amex.test/nll" in html
+    assert "Ongoing tracked NLLs" in text and "Ongoing tracked NLLs" in html
+    assert "https://amex.test/old-plat-link" not in text
+    assert "https://amex.test/old-plat-link" not in html
+
+    # Elevated offers render with disclaimer.
+    assert "ELEVATED OFFERS" in text and "Chase Sapphire Preferred: 80,000 chase_ur" in text
+    assert "[historic high]" in text and digest.PROMO_NOTE in text
+    assert "Elevated offers" in html and "https://doc.test/csp" in html
+
+    # Assessment outcome tag and word-boundary snippet trim + preheader.
+    assert "retention offer" in text and "retention offer" in html
+    assert text.count("approved") < 40 and "…" in text
+    assert "1 new NLL, 1 elevated offer, 1 data points, 2 blog headlines" in html
+
+
+def test_collect_pool_uses_document_assessments_and_promotional_offers():
+    queries = []
+
+    class Conn:
+        def execute(self, sql, params=None):
+            queries.append(sql)
+            return self
+
+        def fetchall(self):
+            return []
+
+        def fetchone(self):
+            return {"n": 0}
+
+    pool = digest.collect_pool(Conn(), today=TODAY)
+    assert pool.promo_offers == []
+    ranked_queries = [q for q in queries if "LEFT JOIN document_assessments" in q]
+    assert ranked_queries
+    assert all("excluded_categories" in q and "(da.category = 'data_point') DESC" in q for q in ranked_queries)
+    assert any("FROM promotional_offers" in q for q in queries)
