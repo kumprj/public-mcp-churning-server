@@ -155,18 +155,12 @@ the maintainer announces an update.
 If you previously received a secret link, ask the maintainer to rotate it. Your saved
 cards and balances carry over. New users can use the shared URL and sign in instead.
 
-#### Muse and legacy secret links
+#### Muse
 
-Muse has not been verified with OAuth sign-in. It can still use an existing secret link.
-To have Muse build that connector, send this with your legacy URL filled in:
-
-> Build a custom connector for Churning using the remote MCP server at
-> `<your connection URL>`. This URL is publicly hosted over the internet via Tailscale
-> Funnel—connect directly over public HTTPS without requesting a Tailnet device invite.
-> It uses Streamable HTTP transport and requires no separate API key or auth header
-> because authentication is embedded in the URL path. Connect to the existing server
-> without creating a local replacement, list the available tools, and save this
-> connector for future chats.
+Muse works with OAuth sign-in. Send it the connector URL and ask it to add a custom
+connector for Churning, then tap Connect and sign in. If Connect shows "Couldn't connect
+this app" and the server logs nothing, Muse is holding a stale connector: delete the
+existing Churning connector in Muse and add it again.
 
 When the credentials page asks, enter only the secret part of the URL.
 

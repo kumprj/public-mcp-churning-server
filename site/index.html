@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Churning: card rewards research for your AI assistant</title>
-<meta name="description" content="Connect the Churning research tools to Claude, ChatGPT, Gemini, Perplexity, or another MCP app in a few minutes: sign in with Google or email, then ask about your next card, annual fees, bonuses, and points.">
+<meta name="description" content="Connect the Churning research tools to Claude, ChatGPT, Gemini, Perplexity, Muse, or another MCP app in a few minutes: sign in with Google or email, then ask about your next card, annual fees, bonuses, and points.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500;12..96,700&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@500&display=swap">
@@ -201,7 +201,7 @@ footer { border-top: 1px solid var(--line); padding-block: 1.5rem 2.5rem; color:
   <header class="top">
     <p class="eyebrow">Connector for your preferred AI agent</p>
     <h1>Card rewards research that knows the cards you already have</h1>
-    <p class="lede">Add Churning to Claude, ChatGPT, Gemini, Perplexity, or another app that supports MCP connectors, sign in, and ask about your next card, annual fees, sign-up bonuses, 5/24, or where to transfer points. Answers cite dated sources from churning blogs and Reddit.</p>
+    <p class="lede">Add Churning to Claude, ChatGPT, Gemini, Perplexity, Muse, or another app that supports MCP connectors, sign in, and ask about your next card, annual fees, sign-up bonuses, 5/24, or where to transfer points. Answers cite dated sources from churning blogs and Reddit.</p>
 
     <div class="card" aria-label="Connector address">
       <div class="brand"><span>Churning</span><span>MCP connector</span></div>
@@ -234,6 +234,7 @@ footer { border-top: 1px solid var(--line); padding-block: 1.5rem 2.5rem; color:
                   <tr><td><b>ChatGPT</b></td><td>Pro (read/fetch); Business or Enterprise/Edu (full MCP)</td><td>On the web: <b>Plugins → Add custom MCP server</b>, paste the URL, and choose <b>OAuth</b>.</td></tr>
                   <tr><td><b>Gemini</b></td><td>Personal US account, 18+, History on</td><td>gemini.google.com: <b>Settings → Connected Apps → Add a custom app</b>, then paste the URL.</td></tr>
                   <tr><td><b>Perplexity</b></td><td>Pro, Max, or Enterprise</td><td>Add a remote MCP connector with <b>OAuth</b>; on Mac: <b>Plugins → Add custom → Connector → Add MCP connector</b>.</td></tr>
+                  <tr><td><b>Muse</b></td><td>Muse app</td><td>Send Muse the connector URL and ask it to add it as a custom connector, for example <i>"Add a custom connector called Churning for this MCP server: &lt;URL&gt;"</i>. Tap <b>Connect</b> when it asks, then sign in.</td></tr>
                   <tr><td><b>Coding and desktop tools</b></td><td>Claude Code, Cursor, VS Code, Codex, Gemini CLI, and others</td><td>Add it as a remote (Streamable HTTP) MCP server, for example <code>claude mcp add --transport http churning &lt;URL&gt;</code>. A browser opens to sign in.</td></tr>
                 </tbody>
               </table>
@@ -312,6 +313,10 @@ footer { border-top: 1px solid var(--line); padding-block: 1.5rem 2.5rem; color:
       <details>
         <summary>"Too many requests" or a daily limit message</summary>
         <p>You've hit the fair-use limit. Wait a minute, or for the daily limit, try again tomorrow.</p>
+      </details>
+      <details>
+        <summary>Muse says "Couldn't connect this app"</summary>
+        <p>Muse may be holding on to an older Churning connector. Delete the existing Churning connector in Muse, then send it the URL again and ask it to add the connector.</p>
       </details>
       <details>
         <summary>New tools don't show up</summary>
