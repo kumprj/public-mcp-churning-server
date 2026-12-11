@@ -1,0 +1,18 @@
+name: Keep graphify-out out of PRs
+
+# graphify-out/ is regenerated and committed by graphify-sync.yml after merges to main.
+# Committing it from a branch makes PRs conflict with each other.
+on:
+  pull_request:
+    paths:
+      - graphify-out/**
+
+jobs:
+  guard:
+    runs-on: ubuntu-latest
+    permissions: {}
+    steps:
+      - name: Fail on graphify-out changes
+        run: |
+          echo "::error::graphify-out/ is generated on main by graphify-sync.yml. Remove it from this PR (git checkout origin/main -- graphify-out)."
+          exit 1
