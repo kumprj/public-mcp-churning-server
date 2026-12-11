@@ -299,6 +299,8 @@ Metadata Document): the server fetches the document only from `OAUTH_CLIENT_META
 (default `claude.ai`, `claude.com`), accepts public clients only, and keeps the same
 redirect allowlist. The database role also needs CREATE on the database for the migration (or run
 it as an owner role), then SELECT, INSERT, UPDATE, and DELETE on `public_mcp_auth` tables.
+A refused sign-in start logs `Refused authorization (<error>): ...` with the client ID, redirect, resource, and
+scope the app asked for (no query strings, state, or PKCE values), for apps that register but then fail to connect.
 
 ### Registered-client alarms
 
