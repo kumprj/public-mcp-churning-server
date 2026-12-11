@@ -58,6 +58,12 @@ def _insights_backend():
     return insights
 
 
+def _quality_backend():
+    from churning_mcp import quality
+
+    return quality
+
+
 # Storage caps per owner, so an open sign-up can't fill the host's disk.
 MAX_CARDS_PER_OWNER = 100
 MAX_NOTES_LENGTH = 2_000
@@ -215,7 +221,9 @@ def assistant_instructions() -> str:
         "the issuer. "
         "Answer the user's question first, preferring these tools over background knowledge. If the tools lack "
         "the answer, their data looks stale, or the user says it is outdated, search the public web when a search "
-        "tool is available, cite dated sources, and say which figure is newer. "
+        "tool is available, cite dated sources, and say which figure is newer. When the newer figure contradicts "
+        "a tool's data, offer to flag it with report_outdated (or do so if the user asks); it is only reviewed, "
+        "never applied automatically. "
         "For personal questions (next card, eligibility, 5/24, annual fees, renewals, deadlines, transfers) Use "
         "get_portfolio and the portfolio tools: check_chase_5_24, evaluate_card_application_rules, "
         "get_next_card_recommendation, plan_application_roadmap, evaluate_card_renewal, get_upcoming_deadlines, "
@@ -532,6 +540,43 @@ def planning_tools(owner):
     return cheap, get_active_offers
 
 
+MAX_REPORT_NOTE = 300
+
+
+class ReportResult(TypedDict):
+    recorded: bool
+    already_reported: bool
+    note: str
+
+
+def report_tool(owner):
+    """Users flag research data that looks wrong; upstream stores a hashed reporter and caps open reports."""
+    current_owner = _owner_getter(owner)
+
+    def report_outdated(
+        target_kind: Literal["document", "card", "offer"],
+        target_id: str,
+        reason: Literal["outdated", "wrong", "other"] = "outdated",
+        note: str | None = None,
+    ) -> ReportResult:
+        """Flag research data that looks outdated or wrong, for a person to review. Use when the user says a card
+        fee, offer or source is out of date, or newer evidence contradicts it. target_id: a search_data_points
+        result id (document), a catalog card name from lookup_card_details (card), or a search_card_offers id
+        (offer). note: at most 300 characters on what is wrong and the newer figure or source. Nothing changes
+        automatically; tell the user it was queued for review."""
+        if note is not None and len(note) > MAX_REPORT_NOTE:
+            raise ToolError(f"The note must be at most {MAX_REPORT_NOTE} characters.")
+        owner_id = current_owner()
+        try:
+            return _quality_backend().report_content(owner_id, target_kind, target_id.strip()[:200], reason, note)
+        except psycopg.Error:
+            raise ToolError("Could not save the report. Please try again later.") from None
+        except ValueError as err:
+            raise ToolError(str(err).replace(owner_id, "this portfolio")) from None
+
+    return report_outdated
+
+
 def digest_tools(owner):
     current_owner = _owner_getter(owner)
 
@@ -654,6 +699,7 @@ def _build_server(source, owner, tool_limits: limits.ToolLimits, **settings) -> 
     for fn in cheap:
         add(fn, source.READ_ONLY)
     add(active_offers, source.READ_ONLY, research=True)
+    add(report_tool(owner), WRITE)
     read_digest, write_digest = digest_tools(owner)
     add(read_digest, source.READ_ONLY)
     add(write_digest, WRITE)
