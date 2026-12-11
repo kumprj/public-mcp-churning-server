@@ -6,6 +6,17 @@ from public_mcp.server import PUBLIC_TOOLS, create_app
 A = "a" * 43
 B = "b" * 43
 HEADERS = {"Accept": "application/json, text/event-stream"}
+# Upstream planning tools, re-bound to each connection's owner.
+OWNER_TOOLS = {
+    "check_chase_5_24": ("five_24", {}),
+    "evaluate_card_application_rules": ("application_rules", {"issuer": "Chase", "product": "Sapphire Preferred"}),
+    "get_next_card_recommendation": ("next_card_recommendation", {}),
+    "plan_application_roadmap": ("application_roadmap", {}),
+    "evaluate_card_renewal": ("card_renewal", {"card_id": 7}),
+    "find_transfer_routes": ("transfer_routes", {"target_loyalty_program": "hyatt"}),
+    "get_upcoming_deadlines": ("deadlines", {}),
+    "get_active_offers": ("active_offers", {}),
+}
 
 
 def rpc(client, secret, method, params=None):
@@ -33,12 +44,13 @@ def test_links_and_tools(monkeypatch):
             )
             assert response.status_code == 200
             assert "prompts" in response.json()["result"]["capabilities"]
-            assert len(rpc(client, secret, "prompts/list").json()["result"]["prompts"]) == 4
+            assert len(rpc(client, secret, "prompts/list").json()["result"]["prompts"]) == 7
             result = rpc(client, secret, "tools/list").json()["result"]
-            assert {t["name"] for t in result["tools"]} == set(PUBLIC_TOOLS) | {
+            assert {t["name"] for t in result["tools"]} == set(PUBLIC_TOOLS) | set(OWNER_TOOLS) | {
                 "get_portfolio",
                 "add_portfolio_card",
                 "update_portfolio_card",
+                "delete_portfolio_card",
                 "list_point_programs",
                 "get_point_balances",
                 "set_point_balance",
@@ -187,7 +199,7 @@ def test_update_portfolio_card_success_and_opened_on(monkeypatch):
     cards_mock = SimpleNamespace()
     updated = {}
 
-    def mock_update(owner, card_id, annual_fee=None, notes=None, closed_on=None, opened_on=None):
+    def mock_update(owner, card_id, annual_fee=None, notes=None, closed_on=None, opened_on=None, **more):
         assert owner == "alice"
         record = {
             "id": card_id,
@@ -419,3 +431,102 @@ def test_mcp_2_0_discovery_metadata_and_output_schemas(monkeypatch):
         prompts_result = prompts_res.json()["result"]
         assert prompts_result["ttlMs"] == CACHE_HINTS["prompts/list"].ttl_ms
         assert prompts_result["cacheScope"] == CACHE_HINTS["prompts/list"].scope
+
+
+@pytest.mark.parametrize("tool", sorted(OWNER_TOOLS))
+def test_planning_tools_bind_each_link_to_its_owner(monkeypatch, tool):
+    import json
+
+    from public_mcp import server
+
+    backend_name, arguments = OWNER_TOOLS[tool]
+    seen = []
+
+    def fake(owner, *args):
+        seen.append(owner)
+        return {"owner_echo": owner == "alice"}
+
+    monkeypatch.setattr(server._insights_backend(), backend_name, fake)
+    monkeypatch.setenv("MCP_SECRET_SLUGS", json.dumps({"alice": A, "bob": B}))
+    with TestClient(create_app(funnel_host="example.ts.net"), base_url="https://example.ts.net") as client:
+        schema = next(t for t in rpc(client, A, "tools/list").json()["result"]["tools"] if t["name"] == tool)
+        assert "owner" not in schema["inputSchema"]["properties"]
+        for secret in (A, B):
+            result = rpc(client, secret, "tools/call", {"name": tool, "arguments": arguments}).json()["result"]
+            assert not result.get("isError"), result
+    assert seen == ["alice", "bob"]
+
+
+def test_planning_tool_errors_are_sanitized(monkeypatch):
+    import psycopg
+
+    from public_mcp import server
+
+    def boom(owner, *args):
+        raise psycopg.OperationalError(f"connection for {owner} at db.internal failed")
+
+    def bad(owner, *args):
+        raise ValueError(f"Card 7 is not in {owner}")
+
+    monkeypatch.setattr(server._insights_backend(), "five_24", boom)
+    monkeypatch.setattr(server._insights_backend(), "card_renewal", bad)
+    monkeypatch.setenv("MCP_SECRET_SLUGS", '{"private-alice": "' + A + '"}')
+    with TestClient(create_app(funnel_host="example.ts.net"), base_url="https://example.ts.net") as client:
+        for name, arguments in (("check_chase_5_24", {}), ("evaluate_card_renewal", {"card_id": 7})):
+            result = rpc(client, A, "tools/call", {"name": name, "arguments": arguments}).json()["result"]
+            text = result["content"][0]["text"]
+            assert result["isError"] and "private-alice" not in text and "db.internal" not in text
+
+
+def test_delete_portfolio_card(monkeypatch):
+    from public_mcp import server
+
+    deleted = []
+    monkeypatch.setattr(
+        server._cards_backend(), "delete_card", lambda owner, card_id: deleted.append((owner, card_id)) or card_id == 3
+    )
+    monkeypatch.setenv("MCP_SECRET_SLUGS", '{"alice": "' + A + '"}')
+    with TestClient(create_app(funnel_host="example.ts.net"), base_url="https://example.ts.net") as client:
+        tools = {t["name"]: t for t in rpc(client, A, "tools/list").json()["result"]["tools"]}
+        assert tools["delete_portfolio_card"]["annotations"]["destructiveHint"] is True
+        ok = rpc(client, A, "tools/call", {"name": "delete_portfolio_card", "arguments": {"card_id": 3}}).json()
+        assert ok["result"]["structuredContent"] == {"status": "deleted", "card_id": 3}
+        missing = rpc(client, A, "tools/call", {"name": "delete_portfolio_card", "arguments": {"card_id": 4}}).json()
+        assert missing["result"]["isError"] and "not in this portfolio" in missing["result"]["content"][0]["text"]
+        bad = rpc(client, A, "tools/call", {"name": "delete_portfolio_card", "arguments": {"card_id": 0}}).json()
+        assert bad["result"]["isError"]
+    assert deleted == [("alice", 3), ("alice", 4)]
+
+
+def test_update_portfolio_card_bonus_and_spend_fields(monkeypatch):
+    from datetime import date
+
+    from public_mcp import server
+
+    calls = []
+    monkeypatch.setattr(
+        server._cards_backend(), "update_card", lambda owner, card_id, **fields: calls.append(fields) or {"id": card_id}
+    )
+    monkeypatch.setenv("MCP_SECRET_SLUGS", '{"alice": "' + A + '"}')
+    arguments = {
+        "card_id": 5,
+        "counts_toward_524": False,
+        "bonus_points": 100000,
+        "bonus_program": "chase_ur",
+        "bonus_received_on": "2026-11-01",
+        "msr_amount": "6000",
+        "msr_deadline": "2027-02-01",
+        "msr_spent": "1250.50",
+    }
+    with TestClient(create_app(funnel_host="example.ts.net"), base_url="https://example.ts.net") as client:
+        result = rpc(client, A, "tools/call", {"name": "update_portfolio_card", "arguments": arguments}).json()
+        assert not result["result"].get("isError"), result
+        for field, value in (("msr_spent", "-1"), ("bonus_points", 10**9), ("bonus_received_on", "2999-01-01")):
+            bad = rpc(
+                client, A, "tools/call", {"name": "update_portfolio_card", "arguments": {"card_id": 5, field: value}}
+            ).json()["result"]
+            assert bad["isError"], field
+    [fields] = calls
+    assert fields["counts_toward_524"] is False and fields["bonus_program"] == "chase_ur"
+    assert (fields["msr_amount"], fields["msr_spent"]) == (6000.0, 1250.5)
+    assert fields["bonus_received_on"] == date(2026, 11, 1) and fields["msr_deadline"] == date(2027, 2, 1)

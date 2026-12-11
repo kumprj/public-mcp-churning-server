@@ -40,9 +40,10 @@ list of what changed and why.
 ## Invariants
 
 - **Explicit tool allowlist.** Only `PUBLIC_TOOLS` plus the owner-scoped tools (`get_portfolio`,
-  `add_portfolio_card`, `update_portfolio_card`, `list_point_programs`, `get_point_balances`,
-  `set_point_balance`, `get_digest_subscription`, `set_digest_subscription`) are exposed. Upstream additions
-  appear only once added to `PUBLIC_TOOLS`.
+  `add_portfolio_card`, `update_portfolio_card`, `delete_portfolio_card`, `list_point_programs`,
+  `get_point_balances`, `set_point_balance`, `get_digest_subscription`, `set_digest_subscription`, and the
+  `planning_tools` wrappers over upstream `insights`) are exposed. Upstream additions appear only once added to
+  `PUBLIC_TOOLS`; an upstream tool that reads `_owner()` must never go there: wrap its `insights` function instead.
 - **Personal data is per owner.** Each secret gets its own registry with the owner fixed in a closure; the
   signed-in registry resolves it per call from the bearer token (`auth.signed_in_owner`). Never accept an owner
   from tool input.
