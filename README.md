@@ -323,6 +323,7 @@ limits what any one caller can do:
 | `/authorize`, callback, `/token` per IP | 30, 30, 60 per 10 minutes | `limits.HTTP_RULES` |
 | Tool calls per account | 30/minute, 1,000/day | `TOOL_CALLS_PER_MINUTE`, `TOOL_CALLS_PER_DAY` |
 | Research calls running at once | 4 | `CONCURRENT_RESEARCH_CALLS` |
+| Database connections per pool (3 pools per process) | 2 | `DB_POOL_SIZE` |
 | Cards per portfolio, note length | 100, 2,000 characters | `server.MAX_CARDS_PER_OWNER`, `MAX_NOTES_LENGTH` |
 | Registered clients, logins in progress | 5,000, 2,000 | `auth.MAX_REGISTERED_CLIENTS`, `MAX_PENDING_LOGINS` |
 

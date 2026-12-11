@@ -14,6 +14,8 @@ import re
 import secrets
 import smtplib
 import sys
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import date, timedelta
 from email.message import EmailMessage
@@ -26,6 +28,8 @@ from dotenv import load_dotenv
 from starlette.requests import Request
 from starlette.responses import HTMLResponse, Response
 from starlette.routing import Route
+
+from public_mcp.db_pool import commit_if_supported, pooled_connection
 
 WINDOW_HOURS = 36
 CANDIDATE_LIMIT = 100
@@ -522,7 +526,7 @@ async def handle_unsubscribe(request: Request) -> Response:
                 400,
             )
         try:
-            with db.connect(read_only=True) as conn:
+            with pooled_connection(db, read_only=True) as conn:
                 row = conn.execute(
                     "SELECT 1 FROM public_mcp_auth.digest_tokens WHERE token_hash = %s AND expires_at > now()",
                     (_hash(token),),
@@ -557,7 +561,7 @@ async def handle_unsubscribe(request: Request) -> Response:
             400,
         )
     try:
-        with db.connect(read_only=False) as conn:
+        with pooled_connection(db, read_only=False) as conn:
             row = conn.execute(
                 "DELETE FROM public_mcp_auth.digest_tokens "
                 "WHERE token_hash = %s AND expires_at > now() RETURNING owner",
@@ -638,32 +642,46 @@ def _build_message(
     return msg
 
 
-def _issue_unsubscribe_token(owner: str) -> tuple[str, str]:
+def _purge_expired_unsubscribe_tokens(conn: Any) -> None:
+    conn.execute("DELETE FROM public_mcp_auth.digest_tokens WHERE expires_at < now()")
+
+
+@contextmanager
+def _write_conn(conn: Any) -> Iterator[Any]:
+    """Use the caller's connection if given, otherwise borrow a pooled read-write one."""
+    if conn is not None:
+        yield conn
+    else:
+        with pooled_connection(_database_backend(), read_only=False) as write_conn:
+            yield write_conn
+
+
+def _issue_unsubscribe_token(owner: str, *, conn: Any = None) -> tuple[str, str]:
     token = secrets.token_urlsafe(32)
     token_hash = _hash(token)
-    with _database_backend().connect(read_only=False) as conn:
-        conn.execute("DELETE FROM public_mcp_auth.digest_tokens WHERE expires_at < now()")
-        conn.execute(
-            "INSERT INTO public_mcp_auth.digest_tokens (token_hash, owner, expires_at) "
-            "VALUES (%s, %s, now() + make_interval(days => %s))",
-            (token_hash, owner, UNSUBSCRIBE_TTL_DAYS),
-        )
+    sql = (
+        "INSERT INTO public_mcp_auth.digest_tokens (token_hash, owner, expires_at) "
+        "VALUES (%s, %s, now() + make_interval(days => %s))"
+    )
+    params = (token_hash, owner, UNSUBSCRIBE_TTL_DAYS)
+    with _write_conn(conn) as c:
+        c.execute(sql, params)
     return token, token_hash
 
 
-def _revoke_unsubscribe_token(token_hash: str) -> None:
-    with _database_backend().connect(read_only=False) as conn:
-        conn.execute("DELETE FROM public_mcp_auth.digest_tokens WHERE token_hash = %s", (token_hash,))
+def _revoke_unsubscribe_token(token_hash: str, *, conn: Any = None) -> None:
+    sql = "DELETE FROM public_mcp_auth.digest_tokens WHERE token_hash = %s"
+    with _write_conn(conn) as c:
+        c.execute(sql, (token_hash,))
 
 
-def _record_sent(owner: str, urls: list[str]) -> None:
+def _record_sent(owner: str, urls: list[str], *, conn: Any = None) -> None:
     if not urls:
         return
-    with _database_backend().connect(read_only=False) as conn:
-        conn.cursor().executemany(
-            "INSERT INTO public_mcp_auth.digest_sent (owner, url) VALUES (%s, %s) ON CONFLICT DO NOTHING",
-            [(owner, u) for u in urls],
-        )
+    sql = "INSERT INTO public_mcp_auth.digest_sent (owner, url) VALUES (%s, %s) ON CONFLICT DO NOTHING"
+    rows = [(owner, u) for u in urls]
+    with _write_conn(conn) as c:
+        c.cursor().executemany(sql, rows)
 
 
 def send_digests(
@@ -677,7 +695,7 @@ def send_digests(
     """Send personalized (or generic) digests to all active subscribed users. Returns `(sent, failed)`."""
     day = today or date.today()
     db = _database_backend()
-    with db.connect(read_only=True) as conn:
+    with pooled_connection(db, read_only=True) as conn:
         subscribers = conn.execute(
             "SELECT owner, email FROM public_mcp_auth.users "
             "WHERE digest_enabled AND disabled_at IS NULL AND email IS NOT NULL ORDER BY created_at"
@@ -694,23 +712,29 @@ def send_digests(
     with smtp_factory(smtp_cfg.host, smtp_cfg.port, timeout=30) as smtp:
         smtp.starttls()
         smtp.login(smtp_cfg.user, smtp_cfg.password)
-        for idx, sub in enumerate(subscribers, 1):
-            owner = sub["owner"]
-            data = build_for_owner(pool, cards_by_owner.get(owner, []), sent_by_owner.get(owner, set()))
-            token, token_hash = _issue_unsubscribe_token(owner)
-            unsub_url = f"https://{funnel_host}{UNSUBSCRIBE_PATH}?token={token}"
-            subject, text_body = render_digest(data, day, window_hours=hours, unsubscribe_url=unsub_url)
-            html_body = render_digest_html(data, day, window_hours=hours, unsubscribe_url=unsub_url)
-            msg = _build_message(smtp_cfg, sub["email"], subject, text_body, html_body, unsub_url)
-            try:
-                smtp.send_message(msg)
-            except (smtplib.SMTPException, OSError) as err:
-                failed += 1
-                _revoke_unsubscribe_token(token_hash)
-                print(f"Failed to send digest #{idx}: {type(err).__name__}", file=sys.stderr)
-                continue
-            _record_sent(owner, data.sent_urls())
-            sent += 1
+        with pooled_connection(db, read_only=False) as write_conn:
+            _purge_expired_unsubscribe_tokens(write_conn)
+            commit_if_supported(write_conn)
+            for idx, sub in enumerate(subscribers, 1):
+                owner = sub["owner"]
+                data = build_for_owner(pool, cards_by_owner.get(owner, []), sent_by_owner.get(owner, set()))
+                token, token_hash = _issue_unsubscribe_token(owner, conn=write_conn)
+                commit_if_supported(write_conn)
+                unsub_url = f"https://{funnel_host}{UNSUBSCRIBE_PATH}?token={token}"
+                subject, text_body = render_digest(data, day, window_hours=hours, unsubscribe_url=unsub_url)
+                html_body = render_digest_html(data, day, window_hours=hours, unsubscribe_url=unsub_url)
+                msg = _build_message(smtp_cfg, sub["email"], subject, text_body, html_body, unsub_url)
+                try:
+                    smtp.send_message(msg)
+                except (smtplib.SMTPException, OSError) as err:
+                    failed += 1
+                    _revoke_unsubscribe_token(token_hash, conn=write_conn)
+                    commit_if_supported(write_conn)
+                    print(f"Failed to send digest #{idx}: {type(err).__name__}", file=sys.stderr)
+                    continue
+                _record_sent(owner, data.sent_urls(), conn=write_conn)
+                commit_if_supported(write_conn)
+                sent += 1
     return sent, failed
 
 
@@ -720,7 +744,7 @@ def preview_digest(
     """Render a digest preview to `(subject, body)` without sending email or recording sent URLs."""
     day = today or date.today()
     db = _database_backend()
-    with db.connect(read_only=True) as conn:
+    with pooled_connection(db, read_only=True) as conn:
         pool = collect_pool(conn, hours=hours, today=day)
         cards: list[dict[str, Any]] = []
         sent_urls: set[str] = set()

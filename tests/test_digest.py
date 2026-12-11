@@ -473,3 +473,113 @@ def test_digest_cli_and_migrations(monkeypatch, capsys):
     # Verify migration ordering includes 003_digest_subscriptions.sql.
     migrations = sorted(f.name for f in files("public_mcp.migrations").iterdir() if f.name.endswith(".sql"))
     assert migrations == ["001_oauth.sql", "002_disabled_users.sql", "003_digest_subscriptions.sql"]
+
+
+def test_send_digests_reuses_write_connection_and_purges_expired_once(monkeypatch):
+    pool = _sample_pool()
+    subscribers = [
+        {"owner": "oauth-alice", "email": "alice@example.com"},
+        {"owner": "oauth-bob", "email": "bob@example.com"},
+        {"owner": "oauth-carol", "email": "carol@example.com"},
+    ]
+    connect_calls: list[bool] = []
+    purge_calls = 0
+
+    class FakeCursor:
+        def executemany(self, sql, params):
+            pass
+
+    class Conn:
+        closed = False
+        broken = False
+        autocommit = False
+
+        def __init__(self):
+            self._rows = []
+
+        def cursor(self):
+            return FakeCursor()
+
+        def execute(self, sql, params=()):
+            nonlocal purge_calls
+            self._rows = []
+            if "FROM public_mcp_auth.users" in sql:
+                self._rows = subscribers
+            elif "DELETE FROM public_mcp_auth.digest_tokens WHERE expires_at < now()" in sql:
+                purge_calls += 1
+            return self
+
+        def fetchall(self):
+            return self._rows
+
+        def commit(self):
+            pass
+
+        def rollback(self):
+            pass
+
+        def close(self):
+            self.closed = True
+
+    def connect(*, read_only=False):
+        connect_calls.append(read_only)
+        return Conn()
+
+    monkeypatch.setattr(digest, "_database_backend", lambda: SimpleNamespace(connect=connect))
+    monkeypatch.setattr(digest, "collect_pool", lambda conn, hours=36, today=None: pool)
+
+    smtp_instance = _FakeSMTP("smtp.test", 587, 30)
+    smtp_instance.fail_for.add("bob@example.com")
+    smtp_cfg = digest.SmtpSettings("smtp.test", 587, "sender@example.com", "app-pw", "Churning <sender@example.com>")
+    sent, failed = digest.send_digests(
+        smtp_cfg, "example.ts.net", today=TODAY, smtp_factory=lambda *a, **kw: smtp_instance
+    )
+
+    assert (sent, failed) == (2, 1)
+    # Exactly one read-only connection and one read-write connection for all 3 subscribers.
+    assert connect_calls == [True, False]
+    assert purge_calls == 1
+
+
+def test_digest_tools_reuse_pooled_connections(monkeypatch):
+    connect_calls: list[bool] = []
+
+    class Conn:
+        closed = False
+        broken = False
+        autocommit = False
+
+        def __init__(self):
+            self._row = None
+
+        def execute(self, sql, params=()):
+            self._row = None
+            if "FROM public_mcp_auth.users" in sql:
+                self._row = {"has_email": True, "digest_enabled": True, "disabled": False}
+            elif "SELECT EXISTS(SELECT 1 FROM cards" in sql:
+                self._row = {"has_cards": False}
+            return self
+
+        def fetchone(self):
+            return self._row
+
+        def commit(self):
+            pass
+
+        def rollback(self):
+            pass
+
+        def close(self):
+            self.closed = True
+
+    def connect(*, read_only=False):
+        connect_calls.append(read_only)
+        return Conn()
+
+    monkeypatch.setattr(server, "_database_backend", lambda: SimpleNamespace(connect=connect))
+    get_sub, set_sub = server.digest_tools("oauth-alice")
+    get_sub()
+    get_sub()
+    set_sub(True)
+    set_sub(False)
+    assert connect_calls == [True, False]

@@ -48,6 +48,8 @@ from starlette.responses import HTMLResponse, RedirectResponse, Response
 from starlette.routing import Route
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
+from public_mcp.db_pool import ConnectionPool
+
 SCOPE = "churning"
 CALLBACK_PATH = "/oauth/callback"
 ACCESS_TTL = 60 * 60
@@ -274,16 +276,19 @@ class AuthStore(Protocol):
 
 
 class PostgresAuthStore:
-    def __init__(self, connect: Callable[[], psycopg.Connection]):
-        self._connect = connect
+    def __init__(self, connect: Callable[[], psycopg.Connection] | ConnectionPool):
+        self._pool = connect if isinstance(connect, ConnectionPool) else ConnectionPool(connect)
+
+    def close(self) -> None:
+        self._pool.close()
 
     def _one(self, sql: str, params: tuple) -> tuple | None:
-        with self._connect() as conn, conn.cursor(row_factory=tuple_row) as cur:
+        with self._pool.connection() as conn, conn.cursor(row_factory=tuple_row) as cur:
             cur.execute(sql, params)
             return cur.fetchone() if cur.description else None
 
     def put(self, kind, key, data, expires_at):
-        with self._connect() as conn:
+        with self._pool.connection() as conn:
             if kind == "pending":
                 # Abandoned logins and stale tokens are swept as new logins start.
                 conn.execute("DELETE FROM public_mcp_auth.records WHERE expires_at < now() - interval '1 day'")

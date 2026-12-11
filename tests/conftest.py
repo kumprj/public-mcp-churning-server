@@ -6,11 +6,19 @@ from types import SimpleNamespace
 import pytest
 from mcp.types import ToolAnnotations
 
-from public_mcp import digest, server
+from public_mcp import db_pool, digest, server
 
 
 def unavailable(*args, **kwargs):
     raise AssertionError("Unit tests must mock database and research calls")
+
+
+@pytest.fixture(autouse=True)
+def fresh_db_pools():
+    """Shared pools hold connections from test doubles; drop them so tests never share connections."""
+    db_pool.close_all_pools()
+    yield
+    db_pool.close_all_pools()
 
 
 @pytest.fixture(autouse=True)
