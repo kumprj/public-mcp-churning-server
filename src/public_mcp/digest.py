@@ -33,6 +33,11 @@ from public_mcp.db_pool import commit_if_supported, pooled_connection
 
 WINDOW_HOURS = 36
 CANDIDATE_LIMIT = 100
+PROMO_OFFER_DAYS = 2
+PROMO_OFFER_LIMIT = 8
+SNIPPET_WORDS_DEFAULT = 220
+EXCLUDED_ASSESSMENT_CATEGORIES = ("satire", "spam", "off_topic")
+PROMO_NOTE = "Observed on blogs; verify terms with the issuer before applying."
 UNSUBSCRIBE_PATH = "/digest/unsubscribe"
 UNSUBSCRIBE_TTL_DAYS = 90
 _HOST_RE = re.compile(r"[a-zA-Z0-9](?:[a-zA-Z0-9.-]*[a-zA-Z0-9])?")
@@ -132,6 +137,7 @@ class DigestPool:
     articles: list[dict[str, Any]] = field(default_factory=list)
     new_reddit: int = 0
     nll_offers: list[dict[str, Any]] = field(default_factory=list)
+    promo_offers: list[dict[str, Any]] = field(default_factory=list)
 
     def all_urls(self) -> list[str]:
         items = [i for _, items in self.focus for i in items] + self.data_points + self.posts + self.articles
@@ -148,6 +154,7 @@ class DigestData:
     new_articles: int = 0
     nll_offers: list[dict[str, Any]] = field(default_factory=list)
     focus: list[tuple[str, list[dict[str, Any]]]] = field(default_factory=list)
+    promo_offers: list[dict[str, Any]] = field(default_factory=list)
 
     def sent_urls(self) -> list[str]:
         items = [i for _, items in self.focus for i in items] + self.data_points + self.posts + self.articles
@@ -181,18 +188,22 @@ def collect_pool(conn: psycopg.Connection, hours: int = WINDOW_HOURS, today: dat
             ), reply_chatter AS (
                 SELECT parent_id, count(*) AS n FROM recent WHERE kind = 'comment' GROUP BY parent_id
             )
-            SELECT r.channel, r.kind, r.thread_id, r.title, left(r.body, %(snippet)s) AS snippet, r.score, r.url,
-                   CASE WHEN r.kind = 'post' THEN coalesce(t.n, 0) ELSE coalesce(p.n, 0) END AS chatter
+            SELECT r.channel, r.kind, r.thread_id, r.title, left(r.body, %(snippet)s + 40) AS snippet, r.score, r.url,
+                   CASE WHEN r.kind = 'post' THEN coalesce(t.n, 0) ELSE coalesce(p.n, 0) END AS chatter,
+                   da.category AS assessment_category, da.outcome AS assessment_outcome
             FROM recent r
             LEFT JOIN thread_chatter t ON t.thread_id = r.id
             LEFT JOIN reply_chatter p ON p.parent_id = r.id
+            LEFT JOIN document_assessments da ON da.document_id = r.id
             WHERE r.kind = ANY(%(kinds)s) AND lower(r.channel) <> ALL(%(noisy)s)
               AND (%(channel)s::text IS NULL OR lower(r.channel) = %(channel)s)
               AND NOT (r.kind = 'post' AND r.title ~* %(any_megathread)s)
               AND (%(megathread)s::text IS NULL OR r.title ~* %(megathread)s
                    OR (%(with_posts)s AND r.kind = 'post'))
               AND (%(titles)s::text[] IS NULL OR lower(r.title) = ANY(%(titles)s))
-            ORDER BY chatter DESC, r.score DESC NULLS LAST, r.created_at DESC
+              AND (da.category IS NULL OR da.category <> ALL(%(excluded_categories)s))
+            ORDER BY (da.category = 'data_point') DESC NULLS LAST, chatter DESC, r.score DESC NULLS LAST,
+                     r.created_at DESC
             LIMIT %(limit)s
             """,
             {
@@ -205,6 +216,7 @@ def collect_pool(conn: psycopg.Connection, hours: int = WINDOW_HOURS, today: dat
                 "titles": titles,
                 "with_posts": with_posts,
                 "snippet": snippet,
+                "excluded_categories": list(EXCLUDED_ASSESSMENT_CATEGORIES),
                 "limit": limit,
             },
         ).fetchall()
@@ -255,6 +267,15 @@ def collect_pool(conn: psycopg.Connection, hours: int = WINDOW_HOURS, today: dat
         "FROM current_nll_offers ORDER BY is_new DESC, dated_at DESC LIMIT %s",
         (hours, dg.TOP_NLL),
     ).fetchall()
+    ref_day = today or date.today()
+    promo_offers = conn.execute(
+        "SELECT issuer, product, is_business, bonus_points, bonus_program, msr_amount, msr_months, "
+        "annual_fee, first_year_fee_waived, historic_high_points, source_url, observed_on, expires_on "
+        "FROM promotional_offers "
+        "WHERE observed_on >= %s AND (expires_on IS NULL OR expires_on >= %s) "
+        "ORDER BY observed_on DESC, bonus_points DESC LIMIT %s",
+        (ref_day - timedelta(days=PROMO_OFFER_DAYS), ref_day, PROMO_OFFER_LIMIT),
+    ).fetchall()
     return DigestPool(
         focus=focus,
         data_points=data_points,
@@ -262,6 +283,7 @@ def collect_pool(conn: psycopg.Connection, hours: int = WINDOW_HOURS, today: dat
         articles=articles,
         new_reddit=new_reddit,
         nll_offers=nll_offers,
+        promo_offers=promo_offers,
     )
 
 
@@ -297,6 +319,7 @@ def build_for_owner(pool: DigestPool, cards: list[dict[str, Any]], sent_urls: se
         new_articles=len(articles),
         nll_offers=pool.nll_offers,
         focus=focus,
+        promo_offers=pool.promo_offers,
     )
 
 
@@ -308,13 +331,59 @@ def _chatter(p: dict[str, Any]) -> str:
     return f"{n} {noun}"
 
 
+def _outcome_tag(p: dict[str, Any]) -> str:
+    outcome = p.get("assessment_outcome")
+    return outcome.replace("_", " ") if outcome else ""
+
+
 def _score(p: dict[str, Any]) -> str:
-    parts = ([] if p["score"] is None else [f"score {p['score']}"]) + ([_chatter(p)] if _chatter(p) else [])
+    tag = _outcome_tag(p)
+    parts = (
+        ([tag] if tag else [])
+        + ([] if p["score"] is None else [f"score {p['score']}"])
+        + ([_chatter(p)] if _chatter(p) else [])
+    )
     return f" ({', '.join(parts)})" if parts else ""
 
 
-def _snippet(p: dict[str, Any]) -> str:
-    return " ".join((p.get("snippet") or "").split())
+def _trim_snippet(text: str, limit: int) -> str:
+    collapsed = " ".join(text.split())
+    if len(collapsed) <= limit:
+        return collapsed
+    cut = collapsed.rfind(" ", 0, limit)
+    if cut <= 0:
+        cut = limit
+    return collapsed[:cut].rstrip(".,;:- ") + "…"
+
+
+def _snippet(p: dict[str, Any], limit: int = SNIPPET_WORDS_DEFAULT) -> str:
+    return _trim_snippet(p.get("snippet") or "", limit)
+
+
+def _promo_offer_text(o: dict[str, Any]) -> str:
+    program = f" {o['bonus_program']}" if o.get("bonus_program") else " pts"
+    text = f"{o['issuer']} {o['product']}: {o['bonus_points']:,}{program}"
+    if o.get("msr_amount") is not None and o.get("msr_months"):
+        text += f" after ${float(o['msr_amount']):,.0f} in {o['msr_months']} mo"
+    if o.get("first_year_fee_waived"):
+        text += " (1st yr fee waived)"
+    if o.get("historic_high_points") and o["bonus_points"] >= o["historic_high_points"]:
+        text += " [historic high]"
+    return text
+
+
+def _preheader(data: DigestData) -> str:
+    parts: list[str] = []
+    new_nll = sum(1 for n in data.nll_offers if n.get("is_new"))
+    if new_nll:
+        parts.append(f"{new_nll} new NLL")
+    if data.promo_offers:
+        parts.append(f"{len(data.promo_offers)} elevated offer{'s' if len(data.promo_offers) != 1 else ''}")
+    if data.data_points:
+        parts.append(f"{len(data.data_points)} data points")
+    if data.new_articles:
+        parts.append(f"{data.new_articles} blog headlines")
+    return ", ".join(parts) if parts else f"{data.new_reddit} Reddit items, {data.new_articles} blog articles"
 
 
 def render_digest(
@@ -337,13 +406,28 @@ def render_digest(
         lines += ["", rule, "YOUR PORTFOLIO", rule, *dg.portfolio_lines(data.cards, today)]
     lines += ["", rule, "AMEX NO LIFETIME LANGUAGE LINKS (Doctor of Credit)", rule]
     if data.nll_offers:
-        for n in data.nll_offers:
-            lines.append(f"{'[NEW] ' if n['is_new'] else ''}{dg.nll_offer_text(n)}")
+        new_nll = [n for n in data.nll_offers if n.get("is_new")]
+        ongoing_nll = [n for n in data.nll_offers if not n.get("is_new")]
+        for n in new_nll:
+            lines.append(f"[NEW] {dg.nll_offer_text(n)}")
             lines += [f"   {n['title']}", f"   Post: {n['source_url']}"]
             lines += [f"   Link: {u}" for u in n["link_urls"]]
+        if ongoing_nll:
+            if new_nll:
+                lines.append("")
+            lines.append("Ongoing tracked NLLs:")
+            for n in ongoing_nll:
+                lines.append(f"- {dg.nll_offer_text(n)} — {n['title']} ({n['source_url']})")
         lines += ["", nll_note]
     else:
         lines.append("None currently tracked.")
+    if data.promo_offers:
+        lines += ["", rule, "ELEVATED OFFERS (verify with issuer)", rule]
+        for o in data.promo_offers:
+            lines.append(f"- {_promo_offer_text(o)}")
+            if o.get("source_url"):
+                lines.append(f"  {o['source_url']}")
+        lines += ["", PROMO_NOTE]
 
     def numbered(items: list[dict[str, Any]]) -> list[str]:
         out: list[str] = []
@@ -409,8 +493,15 @@ def _section(title: str, inner: str) -> str:
 
 
 def _item(p: dict[str, Any], with_snippet: bool) -> str:
-    meta = f"r/{_h(p['channel'])}" + (f" &middot; score {_h(p['score'])}" if p["score"] is not None else "")
-    meta += f" &middot; {_h(_chatter(p))}" if _chatter(p) else ""
+    tag = _outcome_tag(p)
+    meta_parts = [f"r/{_h(p['channel'])}"]
+    if tag:
+        meta_parts.append(f'<span style="color:#065f46;font-weight:600">{_h(tag)}</span>')
+    if p["score"] is not None:
+        meta_parts.append(f"score {_h(p['score'])}")
+    if _chatter(p):
+        meta_parts.append(_h(_chatter(p)))
+    meta = " &middot; ".join(meta_parts)
     text = _snippet(p)
     snippet = f'<div style="color:#374151;margin-top:4px">{_h(text)}</div>' if with_snippet and text else ""
     return (
@@ -454,18 +545,48 @@ def render_digest_html(
         )
         or empty
     )
-    nll_html = (
-        "".join(
-            f'<div style="margin:0 0 14px"><div style="font-weight:600">{"[NEW] " if n["is_new"] else ""}'
-            f"{_h(dg.nll_offer_text(n))}</div>"
+    if data.nll_offers:
+        new_nll = [n for n in data.nll_offers if n.get("is_new")]
+        ongoing_nll = [n for n in data.nll_offers if not n.get("is_new")]
+        new_html = "".join(
+            f'<div style="margin:0 0 14px"><div style="font-weight:600">[NEW] {_h(dg.nll_offer_text(n))}</div>'
             f'<div><a href="{_h(n["source_url"])}" style="{_LINK}">{_h(n["title"])}</a></div>'
             + "".join(f'<div><a href="{_h(u)}" style="{_LINK}">{_h(u)}</a></div>' for u in n["link_urls"])
             + "</div>"
-            for n in data.nll_offers
+            for n in new_nll
         )
-        + f'<div style="color:{_MUTED};font-size:12px">{_h(nll_note)}</div>'
-        if data.nll_offers
-        else f'<div style="color:{_MUTED}">None currently tracked.</div>'
+        ongoing_html = (
+            '<div style="margin:8px 0 12px;color:#374151;font-size:13px">'
+            '<div style="font-weight:600;margin-bottom:4px">Ongoing tracked NLLs</div>'
+            + "".join(
+                f'<div style="margin:2px 0">&bull; {_h(dg.nll_offer_text(n))} &mdash; '
+                f'<a href="{_h(n["source_url"])}" style="{_LINK}">{_h(n["title"])}</a></div>'
+                for n in ongoing_nll
+            )
+            + "</div>"
+            if ongoing_nll
+            else ""
+        )
+        nll_html = new_html + ongoing_html + f'<div style="color:{_MUTED};font-size:12px">{_h(nll_note)}</div>'
+    else:
+        nll_html = f'<div style="color:{_MUTED}">None currently tracked.</div>'
+    promo_html = (
+        _section(
+            "Elevated offers",
+            "".join(
+                f'<div style="margin:0 0 10px"><div style="font-weight:600">{_h(_promo_offer_text(o))}</div>'
+                + (
+                    f'<div><a href="{_h(o["source_url"])}" style="{_LINK}">Source</a></div>'
+                    if o.get("source_url")
+                    else ""
+                )
+                + "</div>"
+                for o in data.promo_offers
+            )
+            + f'<div style="color:{_MUTED};font-size:12px">{_h(PROMO_NOTE)}</div>',
+        )
+        if data.promo_offers
+        else ""
     )
     blog_heading = "Blog headlines (\u2605 = mentions a card you hold)" if data.cards else "Blog headlines"
     tip_html = (
@@ -484,9 +605,11 @@ def render_digest_html(
         f'color:{_MUTED};font-size:12px">{tip_html}'
         f"You're receiving this because you opted in to the daily Churning digest. {unsub_html}</div>"
     )
+    preheader_html = f'<div style="display:none;max-height:0;overflow:hidden;opacity:0">{_h(_preheader(data))}</div>'
     return (
         '<!doctype html><html><body style="margin:0;background:#f3f4f6">'
-        f'<div style="max-width:640px;margin:0 auto;padding:24px 16px;font-family:{_FONT};font-size:14px;'
+        + preheader_html
+        + f'<div style="max-width:640px;margin:0 auto;padding:24px 16px;font-family:{_FONT};font-size:14px;'
         'line-height:1.45;color:#111827"><div style="background:#fff;border-radius:8px;padding:24px">'
         f'<h1 style="font-size:20px;margin:0">Churning digest</h1>'
         f'<div style="color:{_MUTED}">{_h(today.strftime("%a %b %d, %Y"))}</div>'
@@ -494,6 +617,7 @@ def render_digest_html(
         f"{data.new_reddit} Reddit items, {data.new_articles} blog articles</div>"
         + portfolio_html
         + _section("Amex No Lifetime Language links (Doctor of Credit)", nll_html)
+        + promo_html
         + _section(
             f"r/churning (yesterday's threads) and r/awardtravel (last {window_hours}h), most active first", focus
         )
