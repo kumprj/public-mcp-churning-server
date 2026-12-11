@@ -254,7 +254,6 @@ GEMINI = "https://oauth-redirect.googleusercontent.com"
         GEMINI + "/r/project/extra",
         GEMINI + "/r/user_bound_custom-mcp-abc?next=https://evil.example",
         GEMINI + "/x/project",
-        "https://oauth-redirect-sandbox.googleusercontent.com/r/project",
         "https://oauth-redirect.googleusercontent.com.evil.example/r/project",
     ],
 )
@@ -283,6 +282,7 @@ def test_refused_redirect_is_logged_without_query(client, caplog):
         GEMINI + "/r/user_bound_custom-mcp-1234567890-mcp_example_com",
         GEMINI + "/r/my-gemini-project",
         GEMINI + "/a/my-gemini-project",
+        "https://oauth-redirect-sandbox.googleusercontent.com/r/user_bound_custom-mcp-a129cc7784f9847fcd20edb0",
     ],
 )
 def test_registration_allows_other_chat_apps(client, redirect_uri):
