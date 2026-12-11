@@ -203,6 +203,7 @@ PUBLIC_TOOLS = (
     "get_cabin_products",
     "lookup_manufactured_spend",
     "get_promotional_offers",
+    "sample_recent_documents",
 )
 
 
