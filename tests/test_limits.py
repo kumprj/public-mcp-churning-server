@@ -195,3 +195,20 @@ def test_card_cap(monkeypatch):
 def test_notes_length_cap():
     with pytest.raises(ToolError, match="under 2,000 characters"):
         server.update_card_tool("alice")(1, notes="x" * (server.MAX_NOTES_LENGTH + 1))
+
+
+def test_only_heavy_public_tools_take_a_research_slot(monkeypatch):
+    assert server.RESEARCH_TOOLS <= set(server.PUBLIC_TOOLS)
+    seen = {}
+    quota = limits.ToolLimits()
+    original = quota.wrap
+
+    def recording(fn, owner, *, research):
+        seen[fn.__name__] = research
+        return original(fn, owner, research=research)
+
+    monkeypatch.setattr(quota, "wrap", recording)
+    server._build_server(server._research_backend(), "alice", quota)
+    assert seen["search_data_points"] and seen["get_active_offers"]
+    assert not seen["lookup_card_details"] and not seen["simulate_manufactured_spend_fees"]
+    assert {name for name in server.PUBLIC_TOOLS if seen[name]} == server.RESEARCH_TOOLS

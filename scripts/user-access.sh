@@ -119,6 +119,7 @@ case "${1:-}" in
     if ! output="$(aws cloudformation update-stack --region "$REGION" --stack-name "$STACK" --use-previous-template \
       --capabilities CAPABILITY_IAM --parameters \
       ParameterKey=DomainPrefix,UsePreviousValue=true ParameterKey=CallbackHost,UsePreviousValue=true \
+      ParameterKey=AdditionalCallbackHost,UsePreviousValue=true \
       ParameterKey=GoogleClientId,UsePreviousValue=true ParameterKey=GoogleClientSecret,UsePreviousValue=true \
       "ParameterKey=SignUpsOpen,ParameterValue=$value" 2>&1)"; then
       if [[ "$output" == *"No updates are to be performed"* ]]; then

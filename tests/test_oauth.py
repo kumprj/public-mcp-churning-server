@@ -634,3 +634,89 @@ def test_authorize_refuses_past_the_pending_ceiling(client, monkeypatch):
     assert urlsplit(authorize(client, client_id).headers["location"]).netloc == urlsplit(COGNITO.domain).netloc
     busy = parse_qs(urlsplit(authorize(client, client_id).headers["location"]).query)
     assert busy["error"] == ["temporarily_unavailable"]
+
+
+def test_loopback_redirects_with_credentials_are_refused():
+    allowed = frozenset(auth.DEFAULT_REDIRECT_URIS)
+    assert auth.is_allowed_redirect("http://127.0.0.1:8080/cb", allowed)
+    assert not auth.is_allowed_redirect("http://user@127.0.0.1:8080/cb", allowed)
+    assert not auth.is_allowed_redirect("http://:secret@127.0.0.1:8080/cb", allowed)
+
+
+def test_client_count_publishing_survives_storage_errors():
+    class Down(MemoryStore):
+        def count(self, kind):
+            raise psycopg.OperationalError("connection refused for owner bob")
+
+    counts = []
+    provider = auth.CognitoOAuthProvider(COGNITO, Down(), BASE, client_count_publisher=counts.append)
+    asyncio.run(provider.publish_client_count())
+    assert counts == []
+
+
+def test_registered_clients_expire_when_idle_and_slide_on_use(client, store, monkeypatch):
+    before = time.time()
+    client_id = register(client).json()["client_id"]
+    key = auth._hash(client_id)
+    data, expires_at = store.records["client", key]
+    assert expires_at >= before + auth.CLIENT_IDLE_TTL - 5
+
+    # A recent touch isn't rewritten; a stale one slides the expiry forward.
+    provider = auth.CognitoOAuthProvider(COGNITO, store, BASE)
+    store.records["client", key] = (data, before + 100)
+    assert asyncio.run(provider.get_client(client_id)).client_id == client_id
+    assert store.records["client", key][1] == before + 100
+    store.records["client", key] = (data | {"touched_at": before - auth.CLIENT_TOUCH_INTERVAL - 1}, before + 100)
+    asyncio.run(provider.get_client(client_id))
+    assert store.records["client", key][1] >= before + auth.CLIENT_IDLE_TTL - 5
+
+    # Once expired, it no longer counts toward the ceiling and can't be used.
+    store.records["client", key] = (data, before - 1)
+    assert store.count("client") == 0
+    assert asyncio.run(provider.get_client(client_id)) is None
+
+
+def test_access_tokens_are_cached_briefly_and_evicted_on_revoke():
+    calls = []
+
+    class Counting(MemoryStore):
+        def get(self, kind, key):
+            calls.append(kind)
+            return super().get(kind, key)
+
+    counting = Counting()
+    provider = auth.CognitoOAuthProvider(COGNITO, counting, BASE)
+    token = asyncio.run(provider._issue("client", [auth.SCOPE], "oauth-alice"))
+    first = asyncio.run(provider.load_access_token(token.access_token))
+    second = asyncio.run(provider.load_access_token(token.access_token))
+    assert first.subject == second.subject == "oauth-alice"
+    assert calls.count("access") == 1
+
+    asyncio.run(provider.revoke_token(first))
+    assert asyncio.run(provider.load_access_token(token.access_token)) is None
+    assert asyncio.run(provider.load_access_token("unknown")) is None
+
+
+def test_access_cache_is_bounded(monkeypatch, store):
+    monkeypatch.setattr(auth, "ACCESS_CACHE_MAX", 2)
+    provider = auth.CognitoOAuthProvider(COGNITO, store, BASE)
+    for _ in range(3):
+        token = asyncio.run(provider._issue("client", [auth.SCOPE], "oauth-alice"))
+        asyncio.run(provider.load_access_token(token.access_token))
+    assert len(provider._access_cache) == 2
+
+
+def test_metadata_cache_is_bounded(monkeypatch):
+    monkeypatch.setattr(auth, "CLIENT_METADATA_CACHE_MAX", 2)
+    provider = auth.CognitoOAuthProvider(
+        COGNITO,
+        MemoryStore(),
+        BASE,
+        http_client=lambda: httpx.AsyncClient(transport=httpx.MockTransport(lambda r: httpx.Response(404))),
+    )
+    for n in range(5):
+        asyncio.run(provider.get_client(f"https://claude.ai/oauth/client-{n}.json"))
+    assert list(provider._metadata_cache) == [
+        "https://claude.ai/oauth/client-3.json",
+        "https://claude.ai/oauth/client-4.json",
+    ]

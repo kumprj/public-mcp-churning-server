@@ -14,6 +14,7 @@ import os
 import re
 import secrets
 import time
+from collections import OrderedDict
 from collections.abc import Callable
 from dataclasses import dataclass
 from importlib.resources import files
@@ -61,6 +62,15 @@ log = logging.getLogger("public_mcp.auth")
 
 MAX_REGISTERED_CLIENTS = 5_000
 MAX_PENDING_LOGINS = 2_000
+# Registered clients expire after this long unused, so abandoned registrations stop counting toward the ceiling.
+# Longer than REFRESH_TTL: a client with a live refresh token uses it (and is touched) at least hourly.
+CLIENT_IDLE_TTL = 90 * 24 * 60 * 60
+CLIENT_TOUCH_INTERVAL = 24 * 60 * 60
+# Validated access tokens are reused briefly, so each MCP request doesn't query Postgres. Revocation and refresh in
+# this process evict immediately; a token deleted by another process or an admin script stops working within this.
+ACCESS_CACHE_TTL = 30
+ACCESS_CACHE_MAX = 10_000
+CLIENT_METADATA_CACHE_MAX = 256
 
 # Dynamic registration is open, so redirect URIs are allowlisted: an authorization code can only
 # ever be delivered to a known chat app or to a loopback address on the user's own machine. An entry ending in
@@ -148,7 +158,7 @@ def is_allowed_redirect(uri: str, allowed: frozenset[str]) -> bool:
             return True
     parts = urlsplit(uri)
     # RFC 8252 §7.3: native clients listen on an arbitrary loopback port.
-    return parts.scheme == "http" and parts.hostname in _LOOPBACK_HOSTS and not parts.username
+    return parts.scheme == "http" and parts.hostname in _LOOPBACK_HOSTS and not parts.username and not parts.password
 
 
 def client_metadata_hosts() -> frozenset[str]:
@@ -289,8 +299,8 @@ class PostgresAuthStore:
 
     def put(self, kind, key, data, expires_at):
         with self._pool.connection() as conn:
-            if kind == "pending":
-                # Abandoned logins and stale tokens are swept as new logins start.
+            if kind in ("pending", "client"):
+                # Abandoned logins, idle clients, and stale tokens are swept as new logins and registrations start.
                 conn.execute("DELETE FROM public_mcp_auth.records WHERE expires_at < now() - interval '1 day'")
             conn.execute(
                 "INSERT INTO public_mcp_auth.records (kind, key_hash, data, expires_at) "
@@ -412,13 +422,20 @@ class CognitoOAuthProvider:
         self.redirect_uris = allowed_redirect_uris() if redirect_uris is None else redirect_uris
         self._http_client = http_client
         self.metadata_hosts = client_metadata_hosts() if metadata_hosts is None else metadata_hosts
-        self._metadata_cache: dict[str, tuple[float, OAuthClientInformationFull | None]] = {}
+        self._metadata_cache: OrderedDict[str, tuple[float, OAuthClientInformationFull | None]] = OrderedDict()
+        self._access_cache: OrderedDict[str, tuple[float, dict[str, Any]]] = OrderedDict()
         self.client_count_publisher = client_count_publisher
 
     async def publish_client_count(self) -> None:
-        if self.client_count_publisher is not None:
+        """Best effort: a database that isn't ready yet must not stop startup or a registration."""
+        if self.client_count_publisher is None:
+            return
+        try:
             count = await self._store("count", "client")
-            await anyio.to_thread.run_sync(self.client_count_publisher, count)
+        except AuthStorageError:
+            log.warning("Could not count registered clients; skipping the CloudWatch update")
+            return
+        await anyio.to_thread.run_sync(self.client_count_publisher, count)
 
     async def _store(self, method: str, *args):
         try:
@@ -431,12 +448,21 @@ class CognitoOAuthProvider:
     async def get_client(self, client_id: str) -> OAuthClientInformationFull | None:
         if client_id.startswith("https://"):
             return await self._published_client(client_id)
-        data = await self._store("get", "client", _hash(client_id))
-        return OAuthClientInformationFull.model_validate(data) if data else None
+        key = _hash(client_id)
+        data = await self._store("get", "client", key)
+        if not data:
+            return None
+        touched = data.pop("touched_at", 0)
+        now = time.time()
+        if touched < now - CLIENT_TOUCH_INTERVAL:
+            # Sliding expiry, written at most daily: clients in use never expire.
+            await self._store("put", "client", key, data | {"touched_at": now}, now + CLIENT_IDLE_TTL)
+        return OAuthClientInformationFull.model_validate(data)
 
     async def _published_client(self, url: str) -> OAuthClientInformationFull | None:
         cached = self._metadata_cache.get(url)
         if cached and cached[0] > time.time():
+            self._metadata_cache.move_to_end(url)
             return cached[1]
         if not _metadata_url_ok(url, self.metadata_hosts):
             return None
@@ -461,7 +487,10 @@ class CognitoOAuthProvider:
         except (httpx.HTTPError, ValueError):
             client = None
         if ttl:
+            self._metadata_cache.pop(url, None)
             self._metadata_cache[url] = (time.time() + ttl, client)
+            while len(self._metadata_cache) > CLIENT_METADATA_CACHE_MAX:
+                self._metadata_cache.popitem(last=False)
         return client
 
     def _client_from_document(self, url: str, document: Any) -> OAuthClientInformationFull | None:
@@ -512,8 +541,9 @@ class CognitoOAuthProvider:
                 "Connector registration is full. The maintainer has been alerted and will resolve the issue. "
                 "Please try again in 24 hours.",
             )
-        data = client_info.model_dump(mode="json", exclude_none=True)
-        await self._store("put", "client", _hash(client_info.client_id), data, None)
+        now = time.time()
+        data = client_info.model_dump(mode="json", exclude_none=True) | {"touched_at": now}
+        await self._store("put", "client", _hash(client_info.client_id), data, now + CLIENT_IDLE_TTL)
         await self.publish_client_count()
 
     # Authorization: send the browser to Cognito, then turn its callback into our own code.
@@ -683,12 +713,25 @@ class CognitoOAuthProvider:
         taken = await self._store("take", "refresh", _hash(refresh_token.token))
         if not taken:
             raise TokenError("invalid_grant", "Refresh token was already used.")
+        self._access_cache.pop(taken["pair"], None)
         await self._store("take", "access", taken["pair"])
         return await self._issue(client.client_id, scopes or refresh_token.scopes, refresh_token.subject)
 
     async def load_access_token(self, token: str) -> AccessToken | None:
-        data = await self._store("get", "access", _hash(token))
-        if not data or data["expires_at"] < time.time():
+        key, now = _hash(token), time.time()
+        cached = self._access_cache.get(key)
+        if cached and cached[0] > now:
+            data = cached[1]
+        else:
+            data = await self._store("get", "access", key)
+            if data:
+                self._access_cache.pop(key, None)
+                self._access_cache[key] = (now + ACCESS_CACHE_TTL, data)
+                while len(self._access_cache) > ACCESS_CACHE_MAX:
+                    self._access_cache.popitem(last=False)
+            else:
+                self._access_cache.pop(key, None)
+        if not data or data["expires_at"] < now:
             return None
         return AccessToken(
             token=token,
@@ -701,8 +744,11 @@ class CognitoOAuthProvider:
 
     async def revoke_token(self, token: AccessToken | RefreshToken) -> None:
         kind, other = ("access", "refresh") if isinstance(token, AccessToken) else ("refresh", "access")
-        taken = await self._store("take", kind, _hash(token.token))
+        key = _hash(token.token)
+        self._access_cache.pop(key, None)
+        taken = await self._store("take", kind, key)
         if taken:
+            self._access_cache.pop(taken["pair"], None)
             await self._store("take", other, taken["pair"])
 
     async def exchange_identity_assertion(self, client, params) -> OAuthToken:
