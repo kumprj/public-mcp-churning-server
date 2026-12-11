@@ -61,6 +61,7 @@ def _insights_backend():
 # Storage caps per owner, so an open sign-up can't fill the host's disk.
 MAX_CARDS_PER_OWNER = 100
 MAX_NOTES_LENGTH = 2_000
+MAX_PROGRAM_LENGTH = 64
 MAX_SPEND = Decimal("10000000")
 MAX_BONUS_POINTS = 10_000_000
 
@@ -326,6 +327,11 @@ def add_card_tool(owner):
     return add_portfolio_card
 
 
+def _validate_card_id(card_id: int) -> None:
+    if card_id <= 0:
+        raise ToolError("Provide a valid positive card ID.")
+
+
 def update_card_tool(owner):
     current_owner = _owner_getter(owner)
 
@@ -351,10 +357,11 @@ def update_card_tool(owner):
         Call get_portfolio to find the card_id first. Ownership is fixed to this connection. Only change what the
         user asked; omitted fields stay as they are. bonus_received_on feeds once-per-lifetime and Sapphire checks.
         """
-        if card_id <= 0:
-            raise ToolError("Provide a valid positive card ID.")
+        _validate_card_id(card_id)
         if notes is not None and len(notes) > MAX_NOTES_LENGTH:
             raise ToolError(f"Keep notes under {MAX_NOTES_LENGTH:,} characters.")
+        if bonus_program is not None and len(bonus_program) > MAX_PROGRAM_LENGTH:
+            raise ToolError(f"Keep bonus_program under {MAX_PROGRAM_LENGTH} characters.")
         if annual_fee is not None:
             _validate_annual_fee(annual_fee)
         for name, amount in (("Minimum spend", msr_amount), ("Amount spent", msr_spent)):
@@ -407,8 +414,7 @@ def delete_card_tool(owner):
         """Permanently remove a card the user added by mistake or asks to delete. Ownership is fixed to this
         connection. Call get_portfolio for the card_id and confirm which card first. For a card the user closed,
         prefer update_portfolio_card with closed_on: closed cards still count toward 5/24 and issuer rules."""
-        if card_id <= 0:
-            raise ToolError("Provide a valid positive card ID.")
+        _validate_card_id(card_id)
         try:
             deleted = _cards_backend().delete_card(current_owner(), card_id)
         except psycopg.Error:
@@ -465,7 +471,7 @@ def planning_tools(owner):
         return _run(
             "rank card offers",
             _insights_backend().next_card_recommendation,
-            goal_program,
+            goal_program.strip()[:MAX_PROGRAM_LENGTH] if goal_program else None,
             include_business,
             max(1, min(limit, 20)),
             date.today(),
@@ -474,11 +480,18 @@ def planning_tools(owner):
     def plan_application_roadmap(goal_program: str | None = None, months_ahead: int = 12) -> dict:
         """Month-by-month 5/24 slot projection and a suggested application order from the saved portfolio (Chase
         first while under 5/24; non-reporting business or non-Chase cards when over). A plan, not approval odds."""
-        return _run("plan a roadmap", _insights_backend().application_roadmap, goal_program, months_ahead, date.today())
+        return _run(
+            "plan a roadmap",
+            _insights_backend().application_roadmap,
+            goal_program.strip()[:MAX_PROGRAM_LENGTH] if goal_program else None,
+            months_ahead,
+            date.today(),
+        )
 
     def evaluate_card_renewal(card_id: int) -> dict:
         """Keep, ask for retention, or downgrade: compares a saved open card's annual fee with its credits and maps
         product-change options. Get card_id from get_portfolio. Pair with lookup_retention_playbook for data points."""
+        _validate_card_id(card_id)
         return _run("evaluate the renewal", _insights_backend().card_renewal, card_id, date.today())
 
     def find_transfer_routes(target_loyalty_program: str) -> dict:
@@ -500,8 +513,8 @@ def planning_tools(owner):
         return _run(
             "read active offers",
             _insights_backend().active_offers,
-            issuer,
-            product,
+            issuer.strip()[:100] if issuer else None,
+            product.strip()[:200] if product else None,
             lookback_days,
             date.today(),
             max(1, min(limit, 25)),

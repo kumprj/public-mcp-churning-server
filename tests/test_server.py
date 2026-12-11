@@ -521,7 +521,12 @@ def test_update_portfolio_card_bonus_and_spend_fields(monkeypatch):
     with TestClient(create_app(funnel_host="example.ts.net"), base_url="https://example.ts.net") as client:
         result = rpc(client, A, "tools/call", {"name": "update_portfolio_card", "arguments": arguments}).json()
         assert not result["result"].get("isError"), result
-        for field, value in (("msr_spent", "-1"), ("bonus_points", 10**9), ("bonus_received_on", "2999-01-01")):
+        for field, value in (
+            ("msr_spent", "-1"),
+            ("bonus_points", 10**9),
+            ("bonus_program", "x" * 65),
+            ("bonus_received_on", "2999-01-01"),
+        ):
             bad = rpc(
                 client, A, "tools/call", {"name": "update_portfolio_card", "arguments": {"card_id": 5, field: value}}
             ).json()["result"]
