@@ -74,7 +74,9 @@ DEFAULT_REDIRECT_URIS = (
     "https://oauth-redirect.googleusercontent.com/r/*",  # Gemini
     "https://oauth-redirect.googleusercontent.com/a/*",  # Gemini
     "https://oauth-redirect-sandbox.googleusercontent.com/r/*",  # Gemini (browser)
+    "https://oauth-redirect-sandbox.googleusercontent.com/a/*",  # Gemini (browser)
     "https://oauth-redirect-test.googleusercontent.com/r/*",  # Gemini (browser)
+    "https://oauth-redirect-test.googleusercontent.com/a/*",  # Gemini (browser)
     "https://agent.meta.ai/api/hatch/oauth/callback",  # Meta AI (Muse)
     "https://antigravity.google/oauth-callback",  # Antigravity
 )
