@@ -18,7 +18,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from importlib.resources import files
 from typing import Any, Protocol
-from urllib.parse import urlencode, urlsplit
+from urllib.parse import parse_qs, urlencode, urlsplit
 from uuid import uuid4
 
 import anyio.to_thread
@@ -46,6 +46,7 @@ from pydantic import AnyUrl, ValidationError
 from starlette.requests import Request
 from starlette.responses import HTMLResponse, RedirectResponse, Response
 from starlette.routing import Route
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 SCOPE = "churning"
 CALLBACK_PATH = "/oauth/callback"
@@ -701,3 +702,77 @@ class CognitoOAuthProvider:
 
     async def exchange_identity_assertion(self, client, params) -> OAuthToken:
         raise TokenError("unsupported_grant_type", "Identity assertions are not supported.")
+
+
+def _public_url(value: str) -> str:
+    """scheme://host/path of a URL, dropping query and fragment, which could carry something sensitive."""
+    parts = urlsplit(value)
+    return f"{parts.scheme}://{parts.netloc}{parts.path}" if parts.scheme else repr(value[:100])
+
+
+class AuthorizeRejectionLog:
+    """ASGI middleware logging each refused /authorize request with the OAuth error and what was asked for.
+
+    The SDK answers bad scopes, resources, redirects, and unknown clients with an error redirect (or a 400) and logs
+    nothing, which leaves a chat app's "couldn't connect" undiagnosable. Logged fields are public request metadata:
+    the redirect and resource without their query, the scope, and the client ID; never state, PKCE values, or codes.
+    """
+
+    def __init__(self, app: ASGIApp):
+        self.app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http" or scope["path"] != "/authorize":
+            await self.app(scope, receive, send)
+            return
+        response: dict[str, Any] = {"status": 0, "location": "", "body": b""}
+
+        async def capture(message: Message) -> None:
+            if message["type"] == "http.response.start":
+                response["status"] = message["status"]
+                headers = dict(message.get("headers") or [])
+                response["location"] = headers.get(b"location", b"").decode("latin-1")
+            elif message["type"] == "http.response.body" and response["status"] >= 400:
+                response["body"] += message.get("body", b"")[:2000]
+            await send(message)
+
+        await self.app(scope, receive, capture)
+        error, description = self._error(response)
+        if error:
+            query = parse_qs(scope.get("query_string", b"").decode("latin-1"))
+
+            def first(key: str) -> str:
+                return (query.get(key) or [""])[0]
+
+            log.warning(
+                "Refused authorization (%s): %s; client_id=%r redirect_uri=%s resource=%s scope=%r "
+                "response_type=%r code_challenge_method=%r method=%s",
+                error,
+                description,
+                first("client_id")[:200],
+                _public_url(first("redirect_uri")) if first("redirect_uri") else "-",
+                _public_url(first("resource")) if first("resource") else "-",
+                first("scope")[:200],
+                first("response_type")[:50],
+                first("code_challenge_method")[:20],
+                scope.get("method"),
+            )
+
+    @staticmethod
+    def _error(response: dict[str, Any]) -> tuple[str, str]:
+        """The OAuth error and description from an error redirect or an error body; empty when it succeeded."""
+        if response["status"] in (302, 303, 307) and response["location"]:
+            params = parse_qs(urlsplit(response["location"]).query)
+            if "error" in params:
+                return params["error"][0][:100], params.get("error_description", [""])[0][:300]
+            return "", ""
+        if response["status"] >= 400:
+            try:
+                body = json.loads(response["body"] or b"{}")
+            except ValueError:
+                body = {}
+            body = body if isinstance(body, dict) else {}
+            return str(body.get("error") or f"http_{response['status']}")[:100], str(
+                body.get("error_description") or ""
+            )[:300]
+        return "", ""

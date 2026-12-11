@@ -360,6 +360,46 @@ def test_authorize_rejects_other_resources(client):
     assert parse_qs(urlsplit(response.headers["location"]).query)["error"] == ["invalid_target"]
 
 
+def _authorize_params(client_id, **overrides):
+    params = {
+        "response_type": "code",
+        "client_id": client_id,
+        "redirect_uri": CLAUDE_REDIRECT,
+        "code_challenge": CHALLENGE,
+        "code_challenge_method": "S256",
+        "state": "secret-state",
+        "resource": f"{BASE}/mcp",
+    }
+    return params | overrides
+
+
+def test_refused_authorization_is_logged(client, caplog):
+    client_id = register(client).json()["client_id"]
+    with caplog.at_level("WARNING", logger="public_mcp.auth"):
+        client.get("/authorize", params=_authorize_params(client_id, resource=f"{BASE}/?x=1"))
+        client.get("/authorize", params=_authorize_params(client_id, scope="openid churning"))
+    assert "Refused authorization (invalid_target)" in caplog.text
+    assert f"resource={BASE}/ " in caplog.text
+    assert "Refused authorization (invalid_scope)" in caplog.text and "'openid churning'" in caplog.text
+    assert f"redirect_uri={CLAUDE_REDIRECT} " in caplog.text
+    for private in ("secret-state", CHALLENGE, "x=1"):
+        assert private not in caplog.text
+
+
+def test_unknown_client_authorization_is_logged(client, caplog):
+    with caplog.at_level("WARNING", logger="public_mcp.auth"):
+        response = client.get("/authorize", params=_authorize_params("no-such-client"))
+    assert response.status_code == 400
+    assert "Refused authorization (invalid_request)" in caplog.text and "'no-such-client'" in caplog.text
+
+
+def test_successful_authorization_is_not_logged(client, caplog):
+    client_id = register(client).json()["client_id"]
+    with caplog.at_level("WARNING", logger="public_mcp.auth"):
+        response = client.get("/authorize", params=_authorize_params(client_id))
+    assert response.status_code == 302 and "Refused authorization" not in caplog.text
+
+
 def test_storage_errors_are_sanitized(client, store, monkeypatch):
     def fail(*args):
         raise psycopg.OperationalError("connection to owner alice at 10.0.0.5 failed")

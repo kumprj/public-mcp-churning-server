@@ -823,7 +823,10 @@ def create_app(slug=None, funnel_host=None, port=None, oauth_provider=None, tool
         routes=routes,
         lifespan=lifespan,
         # Outermost, so floods are refused before any routing, auth, or database work.
-        middleware=[Middleware(limits.HttpRateLimits)],
+        middleware=[
+            Middleware(limits.HttpRateLimits),
+            *([Middleware(auth.AuthorizeRejectionLog)] if signed_in else []),
+        ],
     )
 
 
