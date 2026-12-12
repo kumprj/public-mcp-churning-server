@@ -220,7 +220,7 @@ footer { border-top: 1px solid var(--line); padding-block: 1.5rem 2.5rem; color:
   <main>
     <section id="connect" aria-labelledby="connect-h">
       <h2 id="connect-h">Connect in three steps</h2>
-      <p>About five minutes, nothing to install. Set it up on the web or desktop and it usually appears in the app's mobile version too.</p>
+      <p>About five minutes, nothing to install. Do this once on a computer (web or desktop); you can't add a custom connector from most phone apps, but once it's added it shows up in the phone app on the same account.</p>
       <ol class="steps">
         <li>
           <h3>Add the connector to your app</h3>
@@ -230,15 +230,23 @@ footer { border-top: 1px solid var(--line); padding-block: 1.5rem 2.5rem; color:
               <table class="apps">
                 <thead><tr><th scope="col">App</th><th scope="col">Plan</th><th scope="col">Where to add it</th></tr></thead>
                 <tbody>
-                  <tr><td><b>Claude</b> (easiest)</td><td>Free plan includes 1 custom connector</td><td>Web or desktop: <b>Customize → Connectors → + Add → Add custom connector</b> (newer versions may say <b>Plugins</b>). Choose <b>Sign in now</b> and OAuth client <b>Use Claude's published identity</b>, then <b>Add → Connect</b>.</td></tr>
+                  <tr><td><b>Claude</b> (easiest)</td><td>Free plan includes 1 custom connector</td><td>Web or desktop: <b>Customize → Connectors → + Add → Add custom connector</b> (some versions say <b>+ Add → Custom → Web</b>). Choose <b>Sign in now</b> and OAuth client <b>Use Claude's published identity (Recommended)</b>, then <b>Add → Connect</b>.</td></tr>
                   <tr><td><b>ChatGPT</b></td><td>Pro (read/fetch); Business or Enterprise/Edu (full MCP)</td><td>On the web: <b>Plugins → Add custom MCP server</b>, paste the URL, and choose <b>OAuth</b>.</td></tr>
-                  <tr><td><b>Gemini</b></td><td>Personal US account, 18+, History on</td><td>gemini.google.com: <b>Settings → Connected Apps → Add a custom app</b>, then paste the URL.</td></tr>
-                  <tr><td><b>Perplexity</b></td><td>Pro, Max, or Enterprise</td><td>Add a remote MCP connector with <b>OAuth</b>; on Mac: <b>Plugins → Add custom → Connector → Add MCP connector</b>.</td></tr>
+                  <tr><td><b>Gemini</b></td><td>Personal US account, 18+, Keep Activity on</td><td>gemini.google.com: <b>Settings → Connected Apps</b> (may be under <b>Personal Intelligence</b>) <b>→ Add a custom app</b>, then paste the URL.</td></tr>
+                  <tr><td><b>Perplexity</b></td><td>Pro, Max, or Enterprise</td><td>perplexity.ai: <b>Plugins</b> (sidebar) <b>→ Add custom → Add MCP connector → Remote</b>, paste the URL, and choose <b>OAuth</b>.</td></tr>
                   <tr><td><b>Muse</b></td><td>Muse app</td><td>Send Muse the connector URL and ask it to add it as a custom connector, for example <i>"Add a custom connector called Churning for this MCP server: &lt;URL&gt;"</i>. Tap <b>Connect</b> when it asks, then sign in.</td></tr>
                   <tr><td><b>Coding and desktop tools</b></td><td>Claude Code, Cursor, VS Code, Codex, Gemini CLI, and others</td><td>Add it as a remote (Streamable HTTP) MCP server, for example <code>claude mcp add --transport http churning &lt;URL&gt;</code>. A browser opens to sign in.</td></tr>
                 </tbody>
               </table>
             </div>
+            <h4>Using it on your phone</h4>
+            <ul>
+              <li><b>Claude</b> (iOS/Android): add it on claude.ai or Claude Desktop first, then sign out and back in on your phone.</li>
+              <li><b>ChatGPT</b>: add it on chatgpt.com; the phone app picks it up after you restart it.</li>
+              <li><b>Gemini</b>: add it on gemini.google.com; in the phone app, type <b>@</b> and pick Churning.</li>
+              <li><b>Perplexity</b>: add it on perplexity.ai; it appears under <b>Installed</b> in the iOS and Android apps.</li>
+              <li><b>Muse</b>: setup already happens in the phone app.</li>
+            </ul>
             <p class="note">Menus change often; check your app's help pages if a step doesn't match. Leave any request headers or API key fields empty. In Claude, if signing in fails, add the connector again with OAuth client set to <b>Register automatically</b>.</p>
           </div>
         </li>
