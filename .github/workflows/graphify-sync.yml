@@ -1,0 +1,59 @@
+name: Generate and Commit Graphify
+
+on:
+  push:
+    branches:
+      - main
+    paths-ignore:
+      - graphify-out/**
+
+permissions:
+  contents: write
+
+# One run at a time, queued rather than cancelled, so two runs never race to push graphify-out/.
+concurrency:
+  group: graphify-sync
+
+jobs:
+  build-and-commit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout repo
+        uses: actions/checkout@v5
+        with:
+          # A PAT owned by a repo admin, not GITHUB_TOKEN: the main branch is protected and
+          # requires PRs and the "build-and-test" check. Pushing as the admin lets the bypass apply.
+          token: ${{ secrets.GRAPHIFY_PUSH_TOKEN }}
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+
+      - name: Install graphify
+        run: |
+          python3 -m venv /tmp/graphify-venv
+          /tmp/graphify-venv/bin/pip install graphifyy
+
+      # graphify-out/ is generated, so a rebase conflict in it is never worth resolving: if main
+      # moved while this job ran, drop the local commit, take the new main and regenerate on it.
+      - name: Regenerate graphify and commit to main
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          for attempt in 1 2 3; do
+            /tmp/graphify-venv/bin/graphify update .
+            # Stage the graph but not what .gitignore keeps out of it (graphify-out/cache/,
+            # dated graphify-out/202*-*/ snapshots, .graphify_root, .graphify_python).
+            # Clearing the index first also untracks any already committed.
+            git rm -r -q --cached graphify-out 2>/dev/null || true
+            git add graphify-out/
+            if git diff --staged --quiet; then exit 0; fi
+            git commit -m "chore(graphify): update output [skip ci]"
+            if git push; then exit 0; fi
+            echo "Push rejected (attempt $attempt); main moved, regenerating on the new main"
+            git fetch origin main
+            git reset --hard origin/main
+          done
+          echo "::error::Could not push graphify output after 3 attempts"
+          exit 1
