@@ -14,3 +14,6 @@ graphify-out/cache/
 graphify-out/memory/
 graphify-out/202*
 
+
+# JetBrains IDE settings
+.idea/
