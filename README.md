@@ -187,6 +187,7 @@ When the credentials page asks, enter only the secret part of the URL.
 | `get_active_offers` | Infers currently available sign-up bonuses from recent mentions and tracked offers. |
 | `lookup_card_details` | Standard details, annual fees and fee history, business status, and 5/24 reporting for ~95 cards. |
 | `search_card_offers`, `get_offer_history` | Tracked sign-up offers, historic highs, and recorded offer changes. |
+| `get_promotional_offers` | Blog-reported elevated sign-up offers; confirm with the issuer before applying. |
 | `evaluate_point_valuation`, `estimate_award_redemption_value`, `get_award_booking_window` | Transfer-partner values by airline and hotel, redemption value, and when awards open. |
 | `search_data_points`, `get_document`, `get_document_context`, `get_search_coverage` | Dated Reddit, blog, and wiki evidence search. `get_document` pages long bodies (`offset`, `max_chars`, default 12,000 characters). |
 | `lookup_retention_playbook`, `lookup_reconsideration_guide`, `lookup_shutdown_risk` | Retention, reconsideration, and account-shutdown guidance with community data points. |
