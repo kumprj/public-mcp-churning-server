@@ -20,13 +20,13 @@ jobs:
     timeout-minutes: 10
     steps:
       - name: Checkout repo
-        uses: actions/checkout@v5
+        uses: actions/checkout@v7
         with:
           # A PAT owned by a repo admin, not GITHUB_TOKEN: the main branch is protected and
           # requires PRs and the "build-and-test" check. Pushing as the admin lets the bypass apply.
           token: ${{ secrets.GRAPHIFY_PUSH_TOKEN }}
 
-      - uses: actions/setup-python@v6
+      - uses: actions/setup-python@v7
         with:
           python-version: '3.13'
 

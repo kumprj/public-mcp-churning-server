@@ -33,7 +33,7 @@ pythonpath = ["tests"]
 churning-mcp = { path = "../churning-mcp", editable = true }
 
 [dependency-groups]
-dev = ["pytest>=8", "httpx>=0.27", "ruff>=0.8"]
+dev = ["pytest>=8", "httpx>=0.27", "ruff>=0.17"]
 
 [tool.ruff]
 target-version = "py313"
