@@ -47,7 +47,7 @@ uv run public-mcp-digest                             # preview the digest; --sen
 ```
 
 `main` is protected: changes land only by PR once the `build-and-test` check passes. CI builds and installs the
-wheel without the backend, on Python 3.12 and 3.13, and runs `cfn-lint` on `infra/cognito.yaml`. So tests must
+wheel without the backend on Python 3.13 and runs `cfn-lint` on `infra/cognito.yaml`. So tests must
 not import `churning_mcp`, and any file tests need must ship in the sdist (`only-include` in `pyproject.toml`).
 Merging to `main` deploys `site/` and `infra/cognito.yaml` automatically; the server itself picks up `main` on its
 own schedule.
