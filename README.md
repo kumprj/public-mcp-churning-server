@@ -205,7 +205,7 @@ This repository is the HTTP adapter. The research backend, database schema, and
 ingestion pipeline live in the private `churning-mcp` repository, so self-hosting
 requires access to it.
 
-Requirements: Python 3.12+, `uv`, the backend checked out at `../churning-mcp`, its
+Requirements: Python 3.13+, `uv`, the backend checked out at `../churning-mcp`, its
 PostgreSQL schema and research data, and its embedding service. See the backend docs
 for migrations, ingestion, and embeddings; this adapter doesn't populate the database.
 
