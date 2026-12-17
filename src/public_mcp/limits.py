@@ -134,6 +134,38 @@ async def _too_many_requests(send: Send, wait: float) -> None:
 
 
 @dataclass
+class ToolCounters:
+    """Per-tool aggregate outcome counters (no queries, owners, or PII)."""
+
+    calls: int = 0
+    empty: int = 0
+    errors: int = 0
+    rate_limited: int = 0
+
+    def as_dict(self) -> dict[str, int]:
+        return {
+            "calls": self.calls,
+            "empty": self.empty,
+            "errors": self.errors,
+            "rate_limited": self.rate_limited,
+        }
+
+
+_EMPTY_LIST_KEYS = ("results", "cards", "offers", "programs", "documents", "routes", "deadlines")
+
+
+def _is_empty_result(result: object) -> bool:
+    if not isinstance(result, dict):
+        return False
+    if result.get("count") == 0:
+        return True
+    for key in _EMPTY_LIST_KEYS:
+        if key in result and isinstance(result[key], list) and len(result[key]) == 0:
+            return True
+    return False
+
+
+@dataclass
 class ToolLimits:
     """Per-owner tool quotas plus a cap on concurrent research calls."""
 
@@ -147,6 +179,23 @@ class ToolLimits:
         self._minute = RateLimiter(self.per_minute, 60, clock=self.clock)
         self._day = RateLimiter(self.per_day, 24 * 60 * 60, clock=self.clock)
         self._research = threading.BoundedSemaphore(self.concurrent_research)
+        self._telemetry_lock = threading.Lock()
+        self._telemetry: dict[str, ToolCounters] = {}
+
+    def _record(
+        self, tool_name: str, *, calls: int = 0, empty: int = 0, errors: int = 0, rate_limited: int = 0
+    ) -> None:
+        with self._telemetry_lock:
+            c = self._telemetry.setdefault(tool_name, ToolCounters())
+            c.calls += calls
+            c.empty += empty
+            c.errors += errors
+            c.rate_limited += rate_limited
+
+    def telemetry_snapshot(self) -> dict[str, dict[str, int]]:
+        """Return aggregate per-tool outcome counts without any user or query identifiers."""
+        with self._telemetry_lock:
+            return {name: self._telemetry[name].as_dict() for name in sorted(self._telemetry)}
 
     @classmethod
     def from_env(cls) -> "ToolLimits":
@@ -176,12 +225,25 @@ class ToolLimits:
         if inspect.iscoroutinefunction(fn):
             raise TypeError(f"{fn.__name__}: limits support sync tools only")
 
+        tool_name = fn.__name__
+
         @functools.wraps(fn)
         def limited(*args, **kwargs):
-            self.check(owner())
-            if not research:
-                return fn(*args, **kwargs)
-            with self.research_slot():
-                return fn(*args, **kwargs)
+            try:
+                self.check(owner())
+            except ToolError:
+                self._record(tool_name, rate_limited=1)
+                raise
+            try:
+                if not research:
+                    result = fn(*args, **kwargs)
+                else:
+                    with self.research_slot():
+                        result = fn(*args, **kwargs)
+            except Exception:
+                self._record(tool_name, calls=1, errors=1)
+                raise
+            self._record(tool_name, calls=1, empty=1 if _is_empty_result(result) else 0)
+            return result
 
         return limited

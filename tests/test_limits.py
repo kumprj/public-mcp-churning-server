@@ -212,3 +212,24 @@ def test_only_heavy_public_tools_take_a_research_slot(monkeypatch):
     assert seen["search_data_points"] and seen["get_active_offers"]
     assert not seen["lookup_card_details"] and not seen["simulate_manufactured_spend_fees"]
     assert {name for name in server.PUBLIC_TOOLS if seen[name]} == server.RESEARCH_TOOLS
+
+
+def test_telemetry_counts_calls_empty_errors_and_rate_limits():
+    quota = limits.ToolLimits(per_minute=3, per_day=10, clock=lambda: 0.0)
+
+    def search_data_points(q: str) -> dict:
+        if q == "boom":
+            raise ToolError("failed")
+        return {"results": [] if q == "none" else [{"id": "1"}]}
+
+    wrapped = quota.wrap(search_data_points, lambda: "alice", research=False)
+    assert wrapped("ok") == {"results": [{"id": "1"}]}
+    assert wrapped("none") == {"results": []}
+    with pytest.raises(ToolError, match="failed"):
+        wrapped("boom")
+    with pytest.raises(ToolError, match="Too many requests"):
+        wrapped("ok")
+
+    snap = quota.telemetry_snapshot()
+    assert snap == {"search_data_points": {"calls": 3, "empty": 1, "errors": 1, "rate_limited": 1}}
+    assert "alice" not in str(snap) and "boom" not in str(snap)
