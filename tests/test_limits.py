@@ -233,3 +233,32 @@ def test_telemetry_counts_calls_empty_errors_and_rate_limits():
     snap = quota.telemetry_snapshot()
     assert snap == {"search_data_points": {"calls": 3, "empty": 1, "errors": 1, "rate_limited": 1}}
     assert "alice" not in str(snap) and "boom" not in str(snap)
+
+
+def test_error_spike_alert_triggers_once_per_new_error_above_threshold(monkeypatch):
+    import threading
+
+    published = []
+    done = threading.Event()
+    monkeypatch.setattr(
+        limits.metrics,
+        "publish_tool_errors",
+        lambda count=1: (published.append(count), done.set()),
+    )
+    quota = limits.ToolLimits(per_minute=20, per_day=100, clock=lambda: 0.0)
+
+    def flaky(fail: bool = False) -> dict:
+        if fail:
+            raise ToolError("db error")
+        return {"results": [{"id": "1"}]}
+
+    wrapped = quota.wrap(flaky, lambda: "alice", research=False)
+    for _ in range(4):
+        wrapped(False)
+    with pytest.raises(ToolError):
+        wrapped(True)
+    assert done.wait(timeout=2.0)
+    assert quota.check_error_spikes() == []
+    assert published == [1]
+    wrapped(False)
+    assert published == [1]

@@ -10,6 +10,7 @@ State is in memory: the server runs as a single process, and a restart only rese
 import functools
 import inspect
 import json
+import logging
 import os
 import threading
 import time
@@ -21,6 +22,9 @@ from dataclasses import dataclass
 from mcp.server.mcpserver.exceptions import ToolError
 from starlette.types import ASGIApp, Receive, Scope, Send
 
+from public_mcp import metrics
+
+_log = logging.getLogger(__name__)
 _LOOPBACK = {"127.0.0.1", "::1", "localhost"}
 
 
@@ -181,6 +185,7 @@ class ToolLimits:
         self._research = threading.BoundedSemaphore(self.concurrent_research)
         self._telemetry_lock = threading.Lock()
         self._telemetry: dict[str, ToolCounters] = {}
+        self._alerted_errors: dict[str, int] = {}
 
     def _record(
         self, tool_name: str, *, calls: int = 0, empty: int = 0, errors: int = 0, rate_limited: int = 0
@@ -196,6 +201,24 @@ class ToolLimits:
         """Return aggregate per-tool outcome counts without any user or query identifiers."""
         with self._telemetry_lock:
             return {name: self._telemetry[name].as_dict() for name in sorted(self._telemetry)}
+
+    def check_error_spikes(self, *, min_calls: int = 5, error_rate: float = 0.2) -> list[tuple[str, int, int]]:
+        """Return (tool_name, errors, calls) for tools newly crossing the error-rate threshold."""
+        spiked: list[tuple[str, int, int]] = []
+        with self._telemetry_lock:
+            for name, c in sorted(self._telemetry.items()):
+                if c.calls >= min_calls and c.errors / c.calls >= error_rate:
+                    if c.errors > self._alerted_errors.get(name, 0):
+                        self._alerted_errors[name] = c.errors
+                        spiked.append((name, c.errors, c.calls))
+        return spiked
+
+    def _alert_error_spikes(self) -> None:
+        spikes = self.check_error_spikes()
+        for name, errors, calls in spikes:
+            _log.warning("Tool %s error rate spike: %d/%d calls failed", name, errors, calls)
+        if spikes:
+            threading.Thread(target=metrics.publish_tool_errors, args=(len(spikes),), daemon=True).start()
 
     @classmethod
     def from_env(cls) -> "ToolLimits":
@@ -242,6 +265,7 @@ class ToolLimits:
                         result = fn(*args, **kwargs)
             except Exception:
                 self._record(tool_name, calls=1, errors=1)
+                self._alert_error_spikes()
                 raise
             self._record(tool_name, calls=1, empty=1 if _is_empty_result(result) else 0)
             return result

@@ -18,3 +18,8 @@ def test_registered_client_metric(monkeypatch):
             "MetricData": [{"MetricName": "RegisteredClients", "Value": 4000, "Unit": "Count"}],
         }
     ]
+    metrics.publish_tool_errors(2)
+    assert calls[-1] == {
+        "Namespace": "ChurningMCP",
+        "MetricData": [{"MetricName": "ToolErrorSpikes", "Value": 2, "Unit": "Count"}],
+    }
