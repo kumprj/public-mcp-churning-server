@@ -97,3 +97,5 @@ own schedule.
 - **PR descriptions.** Follow `.github/pull_request_template.md`: `## Summary` (2-5 one-line bullets of what
   changed and why), `## Testing` (checks run and their results), and the `## After merge` checklist. No prose
   paragraphs.
+- **Alerting.** When adding new functionality, always assess whether adding alerting (CloudWatch metrics, Slack
+  warnings, or `smoke.py` / post-deploy checks) would be beneficial.

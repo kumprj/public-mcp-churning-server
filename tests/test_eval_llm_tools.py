@@ -5,10 +5,43 @@ from public_mcp import eval_tools
 
 def test_default_cases_cover_starter_prompts_and_user_queries():
     names = {c.name for c in eval_tools.DEFAULT_CASES}
-    assert "starter:getting_started" in names
-    assert "starter:can_i_get" in names
+    for key in (
+        "getting_started",
+        "build_portfolio",
+        "next_card",
+        "evaluate_redemption",
+        "annual_fee_review",
+        "can_i_get",
+        "whats_coming_up",
+    ):
+        assert f"starter:{key}" in names
     assert "user:transfer_routes" in names
-    assert len(eval_tools.DEFAULT_CASES) >= 8
+    assert len(eval_tools.DEFAULT_CASES) >= 10
+
+
+def test_run_cases_blocks_writes_by_default_and_scrubs_errors():
+    case = eval_tools.EvalCase(name="safe", prompt="Save card")
+    seen_history = []
+    turns = iter(
+        [
+            eval_tools.ModelTurn(tool_calls=[("add_portfolio_card", {"product": "CSP"}), ("get_portfolio", {})]),
+            eval_tools.ModelTurn(text="Done."),
+        ]
+    )
+
+    def executor(name, _args):
+        if name == "add_portfolio_card":
+            raise AssertionError("write tool must not execute when allow_writes=False")
+        raise RuntimeError("postgresql://secret@host/db")
+
+    def model_turn(history):
+        seen_history.append(list(history))
+        return next(turns)
+
+    eval_tools.run_cases([case], executor, model_turn)
+    tool_calls = seen_history[-1][-1]["tool_calls"]
+    assert tool_calls[0]["output"]["status"] == "blocked_in_eval"
+    assert tool_calls[1]["output"] == {"error": "Tool failed (RuntimeError)"}
 
 
 def test_score_run_flags_missing_forbidden_and_ungrounded_phrases():
