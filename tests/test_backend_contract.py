@@ -105,6 +105,8 @@ def test_backend_helper_modules_match_expected_api():
 
 
 def test_personal_tables_list_is_non_empty_and_unique():
+    if not CREATE_ROLE_SCRIPT.exists():
+        pytest.skip("scripts/create-db-role.sh is not included in the wheel/sdist")
     tables = _parse_personal_tables()
     assert len(tables) >= 5
     assert len(set(tables)) == len(tables)
@@ -118,14 +120,29 @@ def test_public_mcp_db_role_least_privilege():
 
     personal = _parse_personal_tables()
     with psycopg.connect(dsn, connect_timeout=5) as conn:
+        user_row = conn.execute("SELECT current_user").fetchone()
+        assert user_row and user_row[0] == "public_mcp", f"Expected public_mcp role, got {user_row}"
+
         for table in PUBLIC_TABLES_TO_READ:
-            row = conn.execute(f"SELECT to_regclass('public.{table}') IS NOT NULL AS exists").fetchone()
-            if row and row[0]:
-                conn.execute(f"SELECT 1 FROM public.{table} LIMIT 1").fetchone()
+            assert conn.execute(f"SELECT to_regclass('public.{table}') IS NOT NULL").fetchone()[0], (
+                f"Expected public table {table!r} to exist"
+            )
+            conn.execute(f"SELECT 1 FROM public.{table} LIMIT 1").fetchone()
+
+        for table, privs in (
+            ("cards", ("INSERT", "UPDATE", "DELETE")),
+            ("point_balances", ("INSERT", "UPDATE")),
+            ("search_misses", ("INSERT",)),
+            ("content_reports", ("INSERT",)),
+        ):
+            for priv in privs:
+                allowed = conn.execute(
+                    "SELECT has_table_privilege(current_user, %s, %s)", (f"public.{table}", priv)
+                ).fetchone()[0]
+                assert allowed, f"public_mcp should have {priv} on {table}"
 
         for table in personal:
-            exists_row = conn.execute(f"SELECT to_regclass('public.{table}') IS NOT NULL AS exists").fetchone()
-            if not (exists_row and exists_row[0]):
+            if not conn.execute(f"SELECT to_regclass('public.{table}') IS NOT NULL").fetchone()[0]:
                 continue
             with pytest.raises(psycopg.errors.InsufficientPrivilege):
                 conn.execute(f"SELECT 1 FROM public.{table} LIMIT 1").fetchone()

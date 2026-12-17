@@ -17,7 +17,7 @@ import time
 from collections import OrderedDict
 from collections.abc import Callable
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 
 from mcp.server.mcpserver.exceptions import ToolError
 from starlette.types import ASGIApp, Receive, Scope, Send
@@ -146,13 +146,11 @@ class ToolCounters:
     errors: int = 0
     rate_limited: int = 0
 
-    def as_dict(self) -> dict[str, int]:
-        return {
-            "calls": self.calls,
-            "empty": self.empty,
-            "errors": self.errors,
-            "rate_limited": self.rate_limited,
-        }
+    def increment(self, *, calls: int = 0, empty: int = 0, errors: int = 0, rate_limited: int = 0) -> None:
+        self.calls += calls
+        self.empty += empty
+        self.errors += errors
+        self.rate_limited += rate_limited
 
 
 _EMPTY_LIST_KEYS = ("results", "cards", "offers", "programs", "documents", "routes", "deadlines")
@@ -171,7 +169,11 @@ def _is_empty_result(result: object) -> bool:
 
 @dataclass
 class ToolLimits:
-    """Per-owner tool quotas plus a cap on concurrent research calls."""
+    """Per-owner tool quotas plus a cap on concurrent research calls.
+
+    Telemetry tracks `rate_limited` rejections separately from `calls` (which count invocations that
+    passed rate limiting).
+    """
 
     per_minute: int = 30
     per_day: int = 1_000
@@ -191,16 +193,14 @@ class ToolLimits:
         self, tool_name: str, *, calls: int = 0, empty: int = 0, errors: int = 0, rate_limited: int = 0
     ) -> None:
         with self._telemetry_lock:
-            c = self._telemetry.setdefault(tool_name, ToolCounters())
-            c.calls += calls
-            c.empty += empty
-            c.errors += errors
-            c.rate_limited += rate_limited
+            self._telemetry.setdefault(tool_name, ToolCounters()).increment(
+                calls=calls, empty=empty, errors=errors, rate_limited=rate_limited
+            )
 
     def telemetry_snapshot(self) -> dict[str, dict[str, int]]:
         """Return aggregate per-tool outcome counts without any user or query identifiers."""
         with self._telemetry_lock:
-            return {name: self._telemetry[name].as_dict() for name in sorted(self._telemetry)}
+            return {name: asdict(self._telemetry[name]) for name in sorted(self._telemetry)}
 
     def check_error_spikes(self, *, min_calls: int = 5, error_rate: float = 0.2) -> list[tuple[str, int, int]]:
         """Return (tool_name, errors, calls) for tools newly crossing the error-rate threshold."""

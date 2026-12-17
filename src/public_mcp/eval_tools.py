@@ -13,6 +13,17 @@ from typing import Any
 
 from public_mcp.onboarding import STARTER_PROMPTS
 
+WRITE_TOOLS = frozenset(
+    {
+        "add_portfolio_card",
+        "update_portfolio_card",
+        "delete_portfolio_card",
+        "set_point_balance",
+        "set_digest_subscription",
+        "report_outdated",
+    }
+)
+
 
 @dataclass(frozen=True)
 class EvalCase:
@@ -54,6 +65,20 @@ DEFAULT_CASES: tuple[EvalCase, ...] = (
         name="starter:can_i_get",
         prompt=f"{STARTER_PROMPTS['can_i_get'][1]}\n\nUser: Can I get the Chase Sapphire Preferred?",
         expected_all_tools=("get_portfolio", "evaluate_card_application_rules", "check_chase_5_24"),
+    ),
+    EvalCase(
+        name="starter:next_card",
+        prompt=f"{STARTER_PROMPTS['next_card'][1]}\n\nUser: I want Chase points for Hyatt stays.",
+        expected_all_tools=("get_portfolio",),
+        expected_any_tools=("get_next_card_recommendation", "search_data_points"),
+    ),
+    EvalCase(
+        name="starter:evaluate_redemption",
+        prompt=(
+            f"{STARTER_PROMPTS['evaluate_redemption'][1]}\n\n"
+            "User: Should I spend 25,000 Hyatt points or $600 cash on a hotel night?"
+        ),
+        expected_any_tools=("estimate_award_redemption_value", "evaluate_point_valuation"),
     ),
     EvalCase(
         name="starter:annual_fee_review",
@@ -132,6 +157,7 @@ def run_cases(
     model_turn_fn: Callable[[list[dict[str, Any]]], ModelTurn],
     *,
     max_turns: int = 6,
+    allow_writes: bool = False,
 ) -> list[EvalResult]:
     results: list[EvalResult] = []
     for case in cases:
@@ -146,10 +172,14 @@ def run_cases(
             tool_outputs = []
             for name, args in turn.tool_calls:
                 called.append(name)
-                try:
-                    output = tool_executor(name, args)
-                except Exception as exc:
-                    output = {"error": str(exc)}
+                if not allow_writes and name in WRITE_TOOLS:
+                    output = {"dry_run": True, "tool": name, "status": "blocked_in_eval"}
+                else:
+                    try:
+                        output = tool_executor(name, args)
+                    except Exception as exc:
+                        # Never forward raw exceptions (may carry DB/owner details) to an external LLM.
+                        output = {"error": f"Tool failed ({type(exc).__name__})"}
                 tool_outputs.append({"name": name, "args": args, "output": output})
             history.append({"role": "assistant", "tool_calls": tool_outputs})
         results.append(score_run(case, called, final_text))
