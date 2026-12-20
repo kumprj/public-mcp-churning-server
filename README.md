@@ -379,6 +379,9 @@ without a linked sign-in are skipped, and every email includes a one-click unsub
   anniversaries and 5/24 drop-offs, and `★` highlights on blog articles matching cards they hold.
 - Sent URLs are deduplicated per subscriber in `public_mcp_auth.digest_sent`, separate from the
   host's personal `churning daily` digest.
+- Each send run deletes sent-URL records older than 30 days, since only the current window is ever checked.
+- A run with any failed email (including an unreachable mail server) exits 1 and publishes
+  `ChurningMCP / DigestFailures` to CloudWatch in `us-east-1`; alarm on it to hear about broken sends.
 
 Set `SMTP_USER` and `SMTP_PASSWORD` (plus optional `SMTP_HOST`, `SMTP_PORT`, `SMTP_FROM`) in
 `.env`, apply migrations (`uv run --no-sync public-mcp-migrate`), and run:

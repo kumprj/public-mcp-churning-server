@@ -29,8 +29,10 @@ runs the command); this repo defines one run.
 | DIG-021 | One run MUST reuse one read-write pooled connection, purge expired unsubscribe tokens once, and commit after each subscriber's token and sent-URL writes. | `test_digest.py` |
 | DIG-022 | For each subscriber the run MUST issue a fresh random unsubscribe token (stored hashed, 90-day expiry) and set `List-Unsubscribe` and `List-Unsubscribe-Post: List-Unsubscribe=One-Click`. | `test_digest.py` |
 | DIG-023 | On an SMTP or OS error for one subscriber, the run MUST revoke that token, count the failure, log only the index and error type (no email), and continue. Sent URLs are recorded only after a successful send. | `test_digest.py` |
-| DIG-024 | Exit codes: 0 when all sent or no subscribers; 1 when any failed. Output: "Sent N digest(s)[, M failed]". | `test_digest.py` |
+| DIG-024 | Exit codes: 0 when all sent or no subscribers; 1 when any failed. Output: "Sent N digest(s)[, M failed]". Any failure MUST publish the failed count as `DigestFailures` to CloudWatch (best effort). | `test_digest.py` |
 | DIG-025 | Preview (no `--send`) MUST NOT send mail or write sent URLs or tokens. `--email` previews an active user's personalized digest and exits 2 if none matches. `--hours` must be ≥1. | `test_digest.py` |
+| DIG-026 | Each send run MUST delete `digest_sent` rows older than 30 days (`SENT_RETENTION_DAYS`), or older than `--hours` when that is longer, so dedupe inside the run's window is never lost. | `test_digest.py` |
+| DIG-027 | If the mail server can't be reached (connect, STARTTLS, or login fails with an SMTP or OS error), the run MUST write nothing, print only the error type, and count every subscriber as failed (exit 1, DIG-024) instead of raising. | `test_digest.py` |
 
 ## Unsubscribe
 
@@ -39,11 +41,3 @@ runs the command); this repo defines one run.
 | DIG-030 | `GET /digest/unsubscribe?token=` MUST only check the token (read-only) and show a confirmation form; it MUST NOT unsubscribe, so link scanners can't. | `test_digest.py` |
 | DIG-031 | `POST` (token in query, as one-click clients send, or form) MUST atomically consume an unexpired token, set `digest_enabled = false` for its owner, and delete all of that owner's tokens. | `test_digest.py` |
 | DIG-032 | Tokens MUST be non-empty and ≤256 chars after trimming. Invalid, expired, or used tokens get a 400 page; database errors a 503 page. Pages send `no-store`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`. | `test_digest.py` |
-
-## Open questions
-
-- `public_mcp_auth.digest_sent` is never pruned and grows by every sent URL per subscriber. Only URLs from the
-  last 36 h are ever looked up, so rows older than a few days could be deleted.
-- An SMTP connect or login failure raises out of `send_digests` instead of returning `(0, n)`; the scheduler sees a
-  traceback, not exit code 1. Consider catching it and alerting.
-- A failed send run has no alert beyond the exit code (see AGENTS.md alerting guidance).

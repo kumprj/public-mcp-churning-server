@@ -963,3 +963,29 @@ def test_planning_tools_pass_today_as_the_reference_date(monkeypatch):
     seen.clear()
     tools["check_chase_5_24"](as_of=date(2025, 6, 1))
     assert seen["five_24"] == ("alice", date(2025, 6, 1))
+
+
+def test_update_portfolio_card_matches_add_card_validation(monkeypatch):
+    """TOOL-040: updates normalize the bonus program and refuse what add_portfolio_card would refuse."""
+    from datetime import date, timedelta
+
+    from public_mcp import server
+
+    calls = []
+    monkeypatch.setattr(
+        server._cards_backend(), "update_card", lambda owner, card_id, **fields: calls.append(fields) or {"id": card_id}
+    )
+    update = server.update_card_tool("alice")
+    update(5, bonus_program="  Chase_UR ")
+    assert calls[-1]["bonus_program"] == "chase_ur"
+    update(5, closed_on=date.today(), opened_on=date(2020, 1, 1))
+    assert calls[-1]["closed_on"] == date.today()
+    for kwargs, message in (
+        ({"bonus_program": "   "}, "bonus_program code"),
+        ({"closed_on": date.today() + timedelta(days=1)}, "closing date cannot be in the future"),
+        ({"opened_on": date(2024, 5, 1), "closed_on": date(2024, 4, 30)}, "before the opening date"),
+        ({"notes": "card 4111 1111 1111 1111"}, "account numbers"),
+    ):
+        with pytest.raises(ToolError, match=message):
+            update(5, **kwargs)
+    assert len(calls) == 2

@@ -23,3 +23,20 @@ def test_registered_client_metric(monkeypatch):
         "Namespace": "ChurningMCP",
         "MetricData": [{"MetricName": "ToolErrorSpikes", "Value": 2, "Unit": "Count"}],
     }
+
+
+def test_digest_failure_metric(monkeypatch):
+    calls = []
+
+    class CloudWatch:
+        def put_metric_data(self, **kwargs):
+            calls.append(kwargs)
+
+    monkeypatch.setattr(metrics, "_cloudwatch", CloudWatch())
+    metrics.publish_digest_failures(3)
+    assert calls == [
+        {
+            "Namespace": "ChurningMCP",
+            "MetricData": [{"MetricName": "DigestFailures", "Value": 3, "Unit": "Count"}],
+        }
+    ]

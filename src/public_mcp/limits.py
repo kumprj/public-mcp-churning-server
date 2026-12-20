@@ -14,7 +14,7 @@ import logging
 import os
 import threading
 import time
-from collections import OrderedDict
+from collections import OrderedDict, deque
 from collections.abc import Callable
 from contextlib import contextmanager
 from dataclasses import asdict, dataclass
@@ -167,6 +167,14 @@ def _is_empty_result(result: object) -> bool:
     return False
 
 
+# Error-spike alerting looks at each tool's recent calls only, so a burst after a long healthy run still alerts.
+SPIKE_WINDOW_SECONDS = 10 * 60
+SPIKE_MIN_CALLS = 5
+SPIKE_ERROR_RATE = 0.2
+# Bounds memory for a busy tool; past this, the oldest outcomes in the window are dropped.
+SPIKE_MAX_SAMPLES = 1_000
+
+
 @dataclass
 class ToolLimits:
     """Per-owner tool quotas plus a cap on concurrent research calls.
@@ -187,7 +195,9 @@ class ToolLimits:
         self._research = threading.BoundedSemaphore(self.concurrent_research)
         self._telemetry_lock = threading.Lock()
         self._telemetry: dict[str, ToolCounters] = {}
-        self._alerted_errors: dict[str, int] = {}
+        # Per tool: (time, failed) for calls in the last SPIKE_WINDOW_SECONDS, and when it last alerted.
+        self._recent: dict[str, deque[tuple[float, bool]]] = {}
+        self._last_alert: dict[str, float] = {}
 
     def _record(
         self, tool_name: str, *, calls: int = 0, empty: int = 0, errors: int = 0, rate_limited: int = 0
@@ -196,27 +206,53 @@ class ToolLimits:
             self._telemetry.setdefault(tool_name, ToolCounters()).increment(
                 calls=calls, empty=empty, errors=errors, rate_limited=rate_limited
             )
+            if calls:
+                recent = self._recent.setdefault(tool_name, deque(maxlen=SPIKE_MAX_SAMPLES))
+                recent.append((self.clock(), bool(errors)))
 
     def telemetry_snapshot(self) -> dict[str, dict[str, int]]:
         """Return aggregate per-tool outcome counts without any user or query identifiers."""
         with self._telemetry_lock:
             return {name: asdict(self._telemetry[name]) for name in sorted(self._telemetry)}
 
-    def check_error_spikes(self, *, min_calls: int = 5, error_rate: float = 0.2) -> list[tuple[str, int, int]]:
-        """Return (tool_name, errors, calls) for tools newly crossing the error-rate threshold."""
+    def check_error_spikes(
+        self,
+        *,
+        min_calls: int = SPIKE_MIN_CALLS,
+        error_rate: float = SPIKE_ERROR_RATE,
+        window: float = SPIKE_WINDOW_SECONDS,
+    ) -> list[tuple[str, int, int]]:
+        """(tool_name, errors, calls) over the last `window` seconds for tools at or above `error_rate`.
+
+        A tool alerts at most once per window, so a sustained outage pages once rather than on every error.
+        """
+        now = self.clock()
         spiked: list[tuple[str, int, int]] = []
         with self._telemetry_lock:
-            for name, c in sorted(self._telemetry.items()):
-                if c.calls >= min_calls and c.errors / c.calls >= error_rate:
-                    if c.errors > self._alerted_errors.get(name, 0):
-                        self._alerted_errors[name] = c.errors
-                        spiked.append((name, c.errors, c.calls))
+            for name, recent in sorted(self._recent.items()):
+                while recent and recent[0][0] <= now - window:
+                    recent.popleft()
+                calls = len(recent)
+                errors = sum(1 for _, failed in recent if failed)
+                if calls < min_calls or errors / calls < error_rate:
+                    continue
+                last = self._last_alert.get(name)
+                if last is not None and now - last < window:
+                    continue
+                self._last_alert[name] = now
+                spiked.append((name, errors, calls))
         return spiked
 
     def _alert_error_spikes(self) -> None:
         spikes = self.check_error_spikes()
         for name, errors, calls in spikes:
-            _log.warning("Tool %s error rate spike: %d/%d calls failed", name, errors, calls)
+            _log.warning(
+                "Tool %s error rate spike: %d/%d calls failed in the last %d minutes",
+                name,
+                errors,
+                calls,
+                SPIKE_WINDOW_SECONDS // 60,
+            )
         if spikes:
             threading.Thread(target=metrics.publish_tool_errors, args=(len(spikes),), daemon=True).start()
 
