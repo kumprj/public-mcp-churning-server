@@ -13,6 +13,7 @@ from decimal import Decimal
 from pathlib import Path
 from typing import Any, Literal, NotRequired, TypedDict
 
+import anyio
 import anyio.to_thread
 import psycopg
 import uvicorn
@@ -81,6 +82,9 @@ DOCUMENT_CHARS_DEFAULT = 12_000
 DOCUMENT_CHARS_MAX = 40_000
 # /ready reuses one database check for this long, so probes can't turn into a query flood.
 READY_CACHE_SECONDS = 5
+# Below systemd's 90 s default stop timeout, so a client holding a connection open can't make systemd
+# SIGKILL the process and skip the lifespan shutdown (pool close, final usage log).
+GRACEFUL_SHUTDOWN_SECONDS = 20
 
 # The short name chat apps should list the connector under (RFC 9728 resource_name), not the hostname.
 CONNECTOR_NAME = "Churning"
@@ -103,7 +107,6 @@ def _package_version() -> str:
 class PointProgramsResult(TypedDict):
     programs: list[dict[str, Any]]
     count: int
-    total_count: int
 
 
 class SetPointBalanceResult(TypedDict):
@@ -116,7 +119,6 @@ class SetPointBalanceResult(TypedDict):
 class PortfolioResult(TypedDict):
     cards: list[dict[str, Any]]
     count: int
-    total_count: int
 
 
 class CardMutationResult(TypedDict):
@@ -166,7 +168,7 @@ def balance_tools(owner):
     def list_point_programs() -> PointProgramsResult:
         """List supported rewards program codes and names to resolve user-supplied balances."""
         programs = _balances_backend().list_programs()
-        return {"programs": programs, "count": len(programs), "total_count": len(programs)}
+        return {"programs": programs, "count": len(programs)}
 
     def get_point_balances() -> dict:
         """Read this connection's recorded points/miles totals and dates. These are not live bank balances."""
@@ -323,7 +325,7 @@ def portfolio_tool(owner):
         """
         try:
             cards_list = _cards_backend().get_cards(current_owner(), include_closed=include_closed)
-            return {"cards": cards_list, "count": len(cards_list), "total_count": len(cards_list)}
+            return {"cards": cards_list, "count": len(cards_list)}
         except psycopg.Error:
             raise ToolError("Could not read saved cards. Please try again later.") from None
         except ValueError as err:
@@ -934,6 +936,11 @@ def create_app(slug=None, funnel_host=None, port=None, oauth_provider=None, tool
         signed_in = http_app(oauth_mcp)
     apps = [child for _, child in links] + ([signed_in] if signed_in else [])
 
+    async def log_usage_periodically():
+        while True:
+            await anyio.sleep(limits.USAGE_LOG_SECONDS)
+            tool_limits.log_usage()
+
     @asynccontextmanager
     async def lifespan(app):
         async with AsyncExitStack() as stack:
@@ -941,9 +948,14 @@ def create_app(slug=None, funnel_host=None, port=None, oauth_provider=None, tool
                 await stack.enter_async_context(child.router.lifespan_context(child))
             if oauth_provider:
                 await oauth_provider.publish_client_count()
+            tasks = await stack.enter_async_context(anyio.create_task_group())
+            tasks.start_soon(log_usage_periodically)
             try:
                 yield
             finally:
+                tasks.cancel_scope.cancel()
+                # The last partial period, so a restart doesn't drop it.
+                tool_limits.log_usage()
                 if oauth_provider and hasattr(oauth_provider.store, "close"):
                     oauth_provider.store.close()
                 db_pool.close_all_pools()
@@ -995,6 +1007,7 @@ def main():
         port=int(os.environ.get("PORT", "8000")),
         access_log=False,
         proxy_headers=False,
+        timeout_graceful_shutdown=GRACEFUL_SHUTDOWN_SECONDS,
     )
 
 

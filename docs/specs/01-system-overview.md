@@ -53,6 +53,7 @@ search ranking, the `cards` / `point_balances` / `programs` tables, and planning
 | SYS-003 | The package MUST import, build, and pass its unit tests without `churning_mcp` installed; backend modules are imported lazily inside functions. | CI `matrix-test`, `conftest.py` |
 | SYS-004 | `.env` in the working directory MUST be loaded at startup by every entry point. | `test_server.py` |
 | SYS-005 | The server MUST NOT log secret slugs, owner keys, tokens, emails, credentials, or raw database errors. | `test_oauth.py` (log content), review |
+| SYS-006 | Graceful shutdown MUST give up on open connections after `GRACEFUL_SHUTDOWN_SECONDS` (20 s), below systemd's 90 s stop timeout, so the lifespan shutdown always runs. | `test_server.py` |
 
 ## Configuration
 

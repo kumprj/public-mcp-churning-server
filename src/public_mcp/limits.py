@@ -173,6 +173,8 @@ SPIKE_MIN_CALLS = 5
 SPIKE_ERROR_RATE = 0.2
 # Bounds memory for a busy tool; past this, the oldest outcomes in the window are dropped.
 SPIKE_MAX_SAMPLES = 1_000
+# How often the server logs per-tool usage (one JSON line to the journal). Counts are deltas since the last line.
+USAGE_LOG_SECONDS = 60 * 60
 
 
 @dataclass
@@ -198,6 +200,7 @@ class ToolLimits:
         # Per tool: (time, failed) for calls in the last SPIKE_WINDOW_SECONDS, and when it last alerted.
         self._recent: dict[str, deque[tuple[float, bool]]] = {}
         self._last_alert: dict[str, float] = {}
+        self._reported: dict[str, ToolCounters] = {}
 
     def _record(
         self, tool_name: str, *, calls: int = 0, empty: int = 0, errors: int = 0, rate_limited: int = 0
@@ -214,6 +217,24 @@ class ToolLimits:
         """Return aggregate per-tool outcome counts without any user or query identifiers."""
         with self._telemetry_lock:
             return {name: asdict(self._telemetry[name]) for name in sorted(self._telemetry)}
+
+    def usage_since_last_report(self) -> dict[str, dict[str, int]]:
+        """Per-tool counts since the previous call (tools with no activity are left out), then reset the baseline."""
+        usage: dict[str, dict[str, int]] = {}
+        with self._telemetry_lock:
+            for name, total in sorted(self._telemetry.items()):
+                before = self._reported.get(name, ToolCounters())
+                delta = {key: value - getattr(before, key) for key, value in asdict(total).items()}
+                if any(delta.values()):
+                    usage[name] = delta
+                self._reported[name] = ToolCounters(**asdict(total))
+        return usage
+
+    def log_usage(self) -> None:
+        """Log one JSON line of per-tool usage since the last line; nothing when idle. No owners or queries."""
+        usage = self.usage_since_last_report()
+        if usage:
+            _log.info("Tool usage %s", json.dumps(usage, separators=(",", ":")))
 
     def check_error_spikes(
         self,
