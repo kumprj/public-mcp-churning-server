@@ -82,6 +82,9 @@ DOCUMENT_CHARS_DEFAULT = 12_000
 DOCUMENT_CHARS_MAX = 40_000
 # /ready reuses one database check for this long, so probes can't turn into a query flood.
 READY_CACHE_SECONDS = 5
+# Below systemd's 90 s default stop timeout, so a client holding a connection open can't make systemd
+# SIGKILL the process and skip the lifespan shutdown (pool close, final usage log).
+GRACEFUL_SHUTDOWN_SECONDS = 20
 
 # The short name chat apps should list the connector under (RFC 9728 resource_name), not the hostname.
 CONNECTOR_NAME = "Churning"
@@ -1004,6 +1007,7 @@ def main():
         port=int(os.environ.get("PORT", "8000")),
         access_log=False,
         proxy_headers=False,
+        timeout_graceful_shutdown=GRACEFUL_SHUTDOWN_SECONDS,
     )
 
 

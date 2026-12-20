@@ -845,7 +845,7 @@ def test_add_card_saves_catalog_names_when_the_backend_offers_them(monkeypatch):
 
 
 def test_main_binds_loopback_without_access_log_or_proxy_headers(monkeypatch):
-    """SYS-001: the server is only reachable through Funnel, and never logs request lines."""
+    """SYS-001, SYS-006: loopback only, no request-line logs, and a shutdown bound below systemd's timeout."""
     from public_mcp import server
 
     calls = {}
@@ -853,7 +853,15 @@ def test_main_binds_loopback_without_access_log_or_proxy_headers(monkeypatch):
     monkeypatch.setattr(server.uvicorn, "run", lambda app, **kwargs: calls.update(app=app, **kwargs))
     monkeypatch.setenv("PORT", "8123")
     server.main()
-    assert calls == {"app": "app", "host": "127.0.0.1", "port": 8123, "access_log": False, "proxy_headers": False}
+    assert calls == {
+        "app": "app",
+        "host": "127.0.0.1",
+        "port": 8123,
+        "access_log": False,
+        "proxy_headers": False,
+        "timeout_graceful_shutdown": server.GRACEFUL_SHUTDOWN_SECONDS,
+    }
+    assert server.GRACEFUL_SHUTDOWN_SECONDS < 90
 
 
 def test_entry_points_load_dotenv_from_the_working_directory(monkeypatch, tmp_path):
