@@ -82,9 +82,10 @@ DOCUMENT_CHARS_DEFAULT = 12_000
 DOCUMENT_CHARS_MAX = 40_000
 # /ready reuses one database check for this long, so probes can't turn into a query flood.
 READY_CACHE_SECONDS = 5
-# Below systemd's 90 s default stop timeout, so a client holding a connection open can't make systemd
-# SIGKILL the process and skip the lifespan shutdown (pool close, final usage log).
-GRACEFUL_SHUTDOWN_SECONDS = 20
+# The production unit's TimeoutStopSec is 10 s. Stop waiting on open connections at half that, leaving the
+# rest for the lifespan shutdown (pool close, final usage log) before systemd sends SIGKILL.
+SYSTEMD_STOP_TIMEOUT_SECONDS = 10
+GRACEFUL_SHUTDOWN_SECONDS = 5
 
 # The short name chat apps should list the connector under (RFC 9728 resource_name), not the hostname.
 CONNECTOR_NAME = "Churning"

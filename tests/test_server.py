@@ -861,7 +861,7 @@ def test_main_binds_loopback_without_access_log_or_proxy_headers(monkeypatch):
         "proxy_headers": False,
         "timeout_graceful_shutdown": server.GRACEFUL_SHUTDOWN_SECONDS,
     }
-    assert server.GRACEFUL_SHUTDOWN_SECONDS < 90
+    assert server.GRACEFUL_SHUTDOWN_SECONDS <= server.SYSTEMD_STOP_TIMEOUT_SECONDS / 2
 
 
 def test_entry_points_load_dotenv_from_the_working_directory(monkeypatch, tmp_path):
