@@ -59,3 +59,27 @@ def test_prompt_retrieval(client, name):
 
 def test_unknown_prompt(client):
     assert "error" in rpc(client, "prompts/get", {"name": "unknown"})
+
+
+def test_every_tool_named_in_guidance_is_registered(monkeypatch):
+    """GUIDE-011: prompts and instructions only name tools the server actually exposes."""
+    import re
+
+    from public_mcp import server as public_server
+
+    secret = "a" * 43
+    monkeypatch.setenv("MCP_SECRET_SLUGS", '{"alice": "' + secret + '"}')
+    app = public_server.create_app(funnel_host="example.ts.net")
+    with TestClient(app, base_url="https://example.ts.net") as client:
+        listed = client.post(
+            f"/{secret}/mcp",
+            headers={"Accept": "application/json, text/event-stream"},
+            json={"jsonrpc": "2.0", "id": 1, "method": "tools/list", "params": {}},
+        ).json()["result"]["tools"]
+    registered = {tool["name"] for tool in listed}
+    # Snake-case words in guidance that are fields or prompt names, not tools.
+    not_tools = set(STARTER_PROMPTS) | {"closed_on"}
+    texts = [text for _, text in STARTER_PROMPTS.values()] + [public_server.assistant_instructions()]
+    named = {word for text in texts for word in re.findall(r"\b[a-z][a-z0-9]*(?:_[a-z0-9]+)+\b", text)}
+    assert named - not_tools, "expected guidance to name some tools"
+    assert named - not_tools <= registered, sorted(named - not_tools - registered)
