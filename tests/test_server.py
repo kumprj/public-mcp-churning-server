@@ -842,3 +842,124 @@ def test_add_card_saves_catalog_names_when_the_backend_offers_them(monkeypatch):
     assert server._catalog_names("chase", "CSP") == ("chase", "CSP")
     monkeypatch.delattr(server._cards_backend(), "canonical_card")
     assert server._catalog_names("Amex", "Gold") == ("Amex", "Gold")
+
+
+def test_main_binds_loopback_without_access_log_or_proxy_headers(monkeypatch):
+    """SYS-001: the server is only reachable through Funnel, and never logs request lines."""
+    from public_mcp import server
+
+    calls = {}
+    monkeypatch.setattr(server, "create_app", lambda: "app")
+    monkeypatch.setattr(server.uvicorn, "run", lambda app, **kwargs: calls.update(app=app, **kwargs))
+    monkeypatch.setenv("PORT", "8123")
+    server.main()
+    assert calls == {"app": "app", "host": "127.0.0.1", "port": 8123, "access_log": False, "proxy_headers": False}
+
+
+def test_entry_points_load_dotenv_from_the_working_directory(monkeypatch, tmp_path):
+    """SYS-004: every entry point reads .env from the current directory."""
+    from pathlib import Path
+
+    from public_mcp import auth, digest, server
+
+    loaded = []
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(server, "load_dotenv", lambda path: loaded.append(("server", path)))
+    monkeypatch.setattr(digest, "load_dotenv", lambda path: loaded.append(("digest", path)))
+    monkeypatch.setenv("MCP_SECRET_SLUGS", '{"alice": "' + A + '"}')
+    create_app(funnel_host="example.ts.net")
+    monkeypatch.setattr(auth, "migrate", lambda connect: [])
+    server.migrate_main()
+    monkeypatch.setattr(digest, "preview_digest", lambda **kw: ("Subject", "Body"))
+    digest.main([])
+    expected = Path(tmp_path) / ".env"
+    assert loaded == [("server", expected), ("server", expected), ("digest", expected)]
+
+
+def test_mcp_endpoints_are_stateless_json(monkeypatch):
+    """HTTP-004: no session IDs and plain JSON responses, so any request can land on any worker."""
+    monkeypatch.setenv("MCP_SECRET_SLUGS", '{"alice": "' + A + '"}')
+    with TestClient(create_app(funnel_host="example.ts.net"), base_url="https://example.ts.net") as client:
+        response = rpc(
+            client,
+            A,
+            "initialize",
+            {"protocolVersion": "2025-03-26", "capabilities": {}, "clientInfo": {"name": "test", "version": "1"}},
+        )
+        assert response.status_code == 200
+        assert response.headers["content-type"].startswith("application/json")
+        assert "mcp-session-id" not in response.headers
+        # A second request without a session header still works.
+        assert rpc(client, A, "tools/list").status_code == 200
+
+
+def test_add_card_takes_the_owner_advisory_lock_first(monkeypatch):
+    """TOOL-034: saves for one owner are serialized by a transaction-scoped advisory lock."""
+    from datetime import date
+    from decimal import Decimal
+
+    from public_mcp.server import _database_backend, add_card_tool
+
+    statements = []
+
+    class Conn:
+        closed = broken = autocommit = False
+
+        def execute(self, sql, params=()):
+            statements.append((sql, params))
+            self.result = {"id": 1, "issuer": "Chase", "product": "Test", "opened_on": date(2020, 1, 1)}
+            if sql.startswith("SELECT count"):
+                self.result = {"n": 0}
+            elif sql.startswith(("SELECT id", "SELECT pg_advisory")):
+                self.result = None
+            return self
+
+        def fetchone(self):
+            return self.result
+
+        def commit(self):
+            statements.append(("COMMIT", ()))
+
+        def rollback(self):
+            pass
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr(_database_backend(), "connect", lambda **kwargs: Conn())
+    assert add_card_tool("alice")("Chase", "Test", date(2020, 1, 1), Decimal(95), False, True)["status"] == "saved"
+    assert statements[0] == ("SELECT pg_advisory_xact_lock(hashtext(%s))", ("portfolio:alice",))
+    assert "pg_advisory_xact_lock" in statements[0][0] and "pg_advisory_lock" not in statements[0][0]
+    assert statements[-1] == ("COMMIT", ())
+    assert sum(1 for sql, _ in statements if sql == "COMMIT") == 1
+
+
+def test_planning_tools_pass_today_as_the_reference_date(monkeypatch):
+    """TOOL-061: date-dependent planning tools compute against today, or the as_of the user gave."""
+    from datetime import date
+
+    from public_mcp import server
+
+    class FixedDate(date):
+        @classmethod
+        def today(cls):
+            return cls(2026, 12, 19)
+
+    monkeypatch.setattr(server, "date", FixedDate)
+    seen = {}
+    insights = server._insights_backend()
+    for name in OWNER_TOOLS.values():
+        backend_name = name[0]
+        monkeypatch.setattr(
+            insights, backend_name, lambda *args, _n=backend_name: seen.setdefault(_n, args) and {"ok": True}
+        )
+    cheap, active_offers = server.planning_tools("alice")
+    tools = {fn.__name__: fn for fn in (*cheap, active_offers)}
+    for tool_name, (backend_name, kwargs) in OWNER_TOOLS.items():
+        tools[tool_name](**kwargs)
+        assert seen[backend_name][0] == "alice"
+        if tool_name != "find_transfer_routes":  # transfer partners don't depend on the date
+            assert date(2026, 12, 19) in seen[backend_name], backend_name
+    seen.clear()
+    tools["check_chase_5_24"](as_of=date(2025, 6, 1))
+    assert seen["five_24"] == ("alice", date(2025, 6, 1))

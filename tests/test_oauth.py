@@ -720,3 +720,123 @@ def test_metadata_cache_is_bounded(monkeypatch):
         "https://claude.ai/oauth/client-3.json",
         "https://claude.ai/oauth/client-4.json",
     ]
+
+
+class RecordingConn:
+    """A psycopg-like connection that records SQL and answers the migrator's queries."""
+
+    autocommit = False
+
+    def __init__(self, schema_exists=True, applied=()):
+        self.statements, self.schema_exists, self.applied = [], schema_exists, list(applied)
+        self.commits = 0
+        self.closed = self.broken = False
+        self._rows = []
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        self.commits += 0 if exc[0] else 1
+
+    def cursor(self, **kwargs):
+        conn = self
+
+        class Cursor:
+            def __enter__(self):
+                return conn
+
+            def __exit__(self, *exc):
+                pass
+
+        return Cursor()
+
+    def execute(self, sql, params=()):
+        self.statements.append(sql.strip())
+        if "FROM pg_namespace" in sql:
+            self._rows = [(1,)] if self.schema_exists else []
+        elif sql.startswith("SELECT name FROM public_mcp_auth.schema_migrations"):
+            self._rows = [(name,) for name in self.applied]
+        else:
+            self._rows = []
+        self.description = None
+        return self
+
+    def fetchone(self):
+        return self._rows[0] if self._rows else None
+
+    def fetchall(self):
+        return self._rows
+
+    def commit(self):
+        self.commits += 1
+
+    def rollback(self):
+        pass
+
+    def close(self):
+        self.closed = True
+
+
+def test_auth_store_sweeps_stale_records_only_when_logins_or_clients_start():
+    """AUTH-061: new logins and registrations sweep rows expired over a day ago; token writes don't."""
+    conn = RecordingConn()
+    store = auth.PostgresAuthStore(lambda: conn)
+    sweep = "DELETE FROM public_mcp_auth.records WHERE expires_at < now() - interval '1 day'"
+    for kind in ("access", "refresh", "code"):
+        store.put(kind, "h", {}, None)
+    assert sweep not in conn.statements
+    for kind in ("pending", "client"):
+        conn.statements.clear()
+        store.put(kind, "h", {}, None)
+        assert conn.statements[0] == sweep
+        assert conn.statements[1].startswith("INSERT INTO public_mcp_auth.records")
+    store.close()
+
+
+def _migration_names():
+    from importlib.resources import files
+
+    return sorted(f.name for f in files("public_mcp.migrations").iterdir() if f.name.endswith(".sql"))
+
+
+def test_migrate_applies_pending_files_in_order_under_a_lock():
+    """DATA-010: unapplied files run in filename order, each recorded, after taking the migration lock."""
+    names = _migration_names()
+    conn = RecordingConn(schema_exists=True, applied=names[:1])
+    applied = auth.migrate(lambda: conn)
+    assert applied == names[1:]
+    assert conn.statements[0] == "SELECT pg_advisory_xact_lock(hashtext('public_mcp.migrate'))"
+    recorded = [s for s in conn.statements if s.startswith("INSERT INTO public_mcp_auth.schema_migrations")]
+    assert len(recorded) == len(names) - 1
+    assert conn.commits == 1  # one transaction for the whole run
+    # Already up to date: nothing runs.
+    assert auth.migrate(lambda: RecordingConn(schema_exists=True, applied=names)) == []
+
+
+def test_migrate_creates_the_schema_only_when_missing():
+    """DATA-011: a schema-owning role without CREATE on the database can still migrate."""
+    names = _migration_names()
+    existing = RecordingConn(schema_exists=True, applied=names)
+    auth.migrate(lambda: existing)
+    assert "CREATE SCHEMA public_mcp_auth" not in existing.statements
+    missing = RecordingConn(schema_exists=False, applied=names)
+    auth.migrate(lambda: missing)
+    assert "CREATE SCHEMA public_mcp_auth" in missing.statements
+
+
+def test_lifespan_publishes_client_count_and_closes_resources(monkeypatch, store):
+    """HTTP-010: startup publishes the registered-client count; shutdown closes the auth store and pools."""
+    from public_mcp import db_pool
+
+    published, closed = [], []
+    store.close = lambda: closed.append("store")
+    monkeypatch.setattr(db_pool, "close_all_pools", lambda: closed.append("pools"))
+    provider = auth.CognitoOAuthProvider(COGNITO, store, BASE, client_count_publisher=published.append)
+    monkeypatch.delenv("MCP_SECRET_SLUGS", raising=False)
+    monkeypatch.delenv("MCP_SECRET_SLUG", raising=False)
+    app = server.create_app(funnel_host="example.ts.net", oauth_provider=provider)
+    with TestClient(app, base_url=BASE):
+        assert published == [0]
+        assert closed == []
+    assert closed == ["store", "pools"]
