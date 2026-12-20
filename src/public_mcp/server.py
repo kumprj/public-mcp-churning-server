@@ -479,8 +479,15 @@ def update_card_tool(owner):
         _validate_card_id(card_id)
         if notes is not None and len(notes) > MAX_NOTES_LENGTH:
             raise ToolError(f"Keep notes under {MAX_NOTES_LENGTH:,} characters.")
-        if bonus_program is not None and len(bonus_program) > MAX_PROGRAM_LENGTH:
-            raise ToolError(f"Keep bonus_program under {MAX_PROGRAM_LENGTH} characters.")
+        if notes and re.search(r"(?:\d[ -]?){12,}", notes):
+            raise ToolError("Never include account numbers in notes.")
+        # Same normalization as add_portfolio_card; the backend checks the code exists in `programs`.
+        if bonus_program is not None:
+            bonus_program = bonus_program.strip().lower()
+            if not bonus_program:
+                raise ToolError("Provide a bonus_program code from list_point_programs.")
+            if len(bonus_program) > MAX_PROGRAM_LENGTH:
+                raise ToolError(f"Keep bonus_program under {MAX_PROGRAM_LENGTH} characters.")
         if annual_fee is not None:
             _validate_annual_fee(annual_fee)
         for name, amount in (("Minimum spend", msr_amount), ("Amount spent", msr_spent)):
@@ -493,6 +500,10 @@ def update_card_tool(owner):
             raise ToolError("The opening date cannot be in the future.")
         if bonus_received_on is not None and bonus_received_on > today:
             raise ToolError("The bonus-received date cannot be in the future.")
+        if closed_on is not None and closed_on > today:
+            raise ToolError("The closing date cannot be in the future. Record the closure once the card is closed.")
+        if opened_on is not None and closed_on is not None and closed_on < opened_on:
+            raise ToolError("The closing date cannot be before the opening date.")
         owner = current_owner()
         try:
             return {

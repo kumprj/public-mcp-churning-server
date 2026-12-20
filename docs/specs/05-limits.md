@@ -34,12 +34,10 @@ a single process and reset on restart (`limits.py`).
 | ID | Requirement | Verified by |
 |---|---|---|
 | LIM-020 | Per tool, the server MUST count `calls` (passed quota), `empty` (result has `count == 0` or an empty `results`/`cards`/`offers`/`programs`/`documents`/`routes`/`deadlines` list), `errors`, and `rate_limited` (refused by quota, not counted in `calls`). Counters MUST hold no owners, queries, or PII. | `test_limits.py` |
-| LIM-021 | After an error, a tool with ≥5 calls and an error rate ≥20 % that has more errors than when last alerted MUST log a warning and publish `ToolErrorSpikes` to CloudWatch on a daemon thread. | `test_limits.py`, `test_metrics.py` |
+| LIM-021 | After an error, a tool with ≥5 calls and an error rate ≥20 % over its last 10 minutes (`SPIKE_WINDOW_SECONDS`) MUST log a warning and publish `ToolErrorSpikes` to CloudWatch on a daemon thread, at most once per tool per window. Older calls MUST NOT dilute the rate. | `test_limits.py`, `test_metrics.py` |
+| LIM-022 | The spike window MUST keep at most 1,000 recent outcomes per tool (`SPIKE_MAX_SAMPLES`). | `test_limits.py` |
 
 ## Open questions
 
-- LIM-021 uses cumulative counts since process start, so after a long healthy run a burst of failures may not
-  cross 20 %, and after an early burst every further error re-alerts. A sliding window would match the intent
-  better.
 - Per-minute tokens are spent even when the per-day check then refuses the call.
 - `telemetry_snapshot` exists but nothing exposes it; decide whether it should feed a metric or log line.

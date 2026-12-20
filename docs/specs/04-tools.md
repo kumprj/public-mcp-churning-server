@@ -57,7 +57,8 @@ Every registry (one per secret link, one shared signed-in registry) exposes the 
 | TOOL-035 | A card matching owner, issuer, product (case-insensitive), and `opened_on` MUST be returned unchanged with `status: "already_exists"`. | `test_server.py` |
 | TOOL-036 | A portfolio MUST hold at most 100 cards (`MAX_CARDS_PER_OWNER`); the 101st add fails. | `test_server.py` |
 | TOOL-037 | A successful add MUST return `status: "saved"` with the saved `id`, `issuer`, `product`, `opened_on`. | `test_server.py` |
-| TOOL-040 | `update_portfolio_card` MUST require a positive `card_id`, apply the same fee, notes, program-length, amount, and bonus limits as add, and refuse future `opened_on` and `bonus_received_on`. It returns `status: "updated"` and the card. | `test_server.py` |
+| TOOL-040 | `update_portfolio_card` MUST require a positive `card_id`, apply the same fee, notes (length and account-number), amount, and bonus limits as add, normalize `bonus_program` the same way (trimmed, lowercased, non-blank, ≤64), and refuse future `opened_on`, `bonus_received_on`, and `closed_on`, and a `closed_on` before a supplied `opened_on`. It returns `status: "updated"` and the card. | `test_server.py` |
+| TOOL-042 | Checks that need the stored card are the backend `update_card`'s, and its `ValueError` text MUST reach the model with the owner scrubbed (TOOL-011): unknown `bonus_program`, a minimum spend without its deadline (or vice versa) after merging with stored values, and `closed_on` before the stored `opened_on`. | `test_balances.py` |
 | TOOL-041 | `delete_portfolio_card` MUST require a positive `card_id` and fail with "Card N is not in this portfolio." when nothing was deleted, including another owner's card. | `test_server.py` |
 
 ## Points balances
@@ -98,9 +99,5 @@ Wrap backend `insights` functions with the owner from the connection. All `READ_
 
 ## Open questions
 
-- `update_portfolio_card` does not lowercase `bonus_program` or check it against `programs`, unlike add; does the
-  backend enforce it?
-- `update_portfolio_card` does not enforce "MSR amount and deadline together" or validate `closed_on` against
-  `opened_on`/today; confirm the backend does.
 - `count` and `total_count` are always equal in portfolio and program results; either document why both exist
   or drop one.

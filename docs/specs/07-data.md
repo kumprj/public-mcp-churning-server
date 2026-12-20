@@ -30,7 +30,7 @@ role's grants. Backend schema changes belong in `churning-mcp`.
 | DATA-011 | The migrator MUST skip `CREATE SCHEMA` when the schema exists, so the schema-owning `public_mcp` role can migrate without database-level CREATE. | `test_oauth.py` |
 | DATA-012 | Applied migrations MUST NOT be edited; changes go in a new file. | Review |
 
-Current migrations: `001_oauth`, `002_disabled_users`, `003_digest_subscriptions`, `004_client_idle_expiry`.
+Current migrations: `001_oauth`, `002_disabled_users`, `003_digest_subscriptions`, `004_client_idle_expiry`, `005_digest_sent_pruning`.
 
 ## Database role (`scripts/create-db-role.sh`)
 

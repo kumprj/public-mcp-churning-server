@@ -8,6 +8,7 @@ digest otherwise), and handles one-click unsubscribe links.
 from __future__ import annotations
 
 import argparse
+import contextlib
 import hashlib
 import os
 import re
@@ -29,6 +30,7 @@ from starlette.requests import Request
 from starlette.responses import HTMLResponse, Response
 from starlette.routing import Route
 
+from public_mcp import metrics
 from public_mcp.db_pool import commit_if_supported, pooled_connection
 
 WINDOW_HOURS = 36
@@ -40,6 +42,8 @@ EXCLUDED_ASSESSMENT_CATEGORIES = ("satire", "spam", "off_topic")
 PROMO_NOTE = "Observed on blogs; verify terms with the issuer before applying."
 UNSUBSCRIBE_PATH = "/digest/unsubscribe"
 UNSUBSCRIBE_TTL_DAYS = 90
+# Dedupe only looks up URLs from the current window (WINDOW_HOURS, or --hours), so older sent rows are dead weight.
+SENT_RETENTION_DAYS = 30
 _HOST_RE = re.compile(r"[a-zA-Z0-9](?:[a-zA-Z0-9.-]*[a-zA-Z0-9])?")
 
 _FONT = "-apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif"
@@ -770,6 +774,15 @@ def _purge_expired_unsubscribe_tokens(conn: Any) -> None:
     conn.execute("DELETE FROM public_mcp_auth.digest_tokens WHERE expires_at < now()")
 
 
+def _prune_sent_urls(conn: Any, hours: int) -> None:
+    """Drop dedupe rows older than the retention period, never inside the window this run looks up."""
+    keep_hours = max(SENT_RETENTION_DAYS * 24, hours)
+    conn.execute(
+        "DELETE FROM public_mcp_auth.digest_sent WHERE sent_at < now() - make_interval(hours => %s)",
+        (keep_hours,),
+    )
+
+
 @contextmanager
 def _write_conn(conn: Any) -> Iterator[Any]:
     """Use the caller's connection if given, otherwise borrow a pooled read-write one."""
@@ -833,11 +846,19 @@ def send_digests(
 
     sent = 0
     failed = 0
-    with smtp_factory(smtp_cfg.host, smtp_cfg.port, timeout=30) as smtp:
-        smtp.starttls()
-        smtp.login(smtp_cfg.user, smtp_cfg.password)
+    with contextlib.ExitStack() as stack:
+        try:
+            smtp = stack.enter_context(smtp_factory(smtp_cfg.host, smtp_cfg.port, timeout=30))
+            smtp.starttls()
+            smtp.login(smtp_cfg.user, smtp_cfg.password)
+        except (smtplib.SMTPException, OSError) as err:
+            # Nothing was sent: count every subscriber as failed so the run exits non-zero and alerts.
+            # Only the error type is printed; SMTP replies can echo the account name.
+            print(f"Could not connect to the mail server: {type(err).__name__}", file=sys.stderr)
+            return 0, len(subscribers)
         with pooled_connection(db, read_only=False) as write_conn:
             _purge_expired_unsubscribe_tokens(write_conn)
+            _prune_sent_urls(write_conn, hours)
             commit_if_supported(write_conn)
             for idx, sub in enumerate(subscribers, 1):
                 owner = sub["owner"]
@@ -924,7 +945,10 @@ def main(argv: list[str] | None = None) -> int:
         print("No active digest subscribers.")
         return 0
     print(f"Sent {sent} digest(s)" + (f", {failed} failed" if failed else ""))
-    return 1 if failed else 0
+    if failed:
+        metrics.publish_digest_failures(failed)
+        return 1
+    return 0
 
 
 if __name__ == "__main__":

@@ -3,6 +3,7 @@
 import threading
 from datetime import date
 from decimal import Decimal
+from types import SimpleNamespace
 
 import pytest
 from mcp.server.mcpserver.exceptions import ToolError
@@ -235,17 +236,15 @@ def test_telemetry_counts_calls_empty_errors_and_rate_limits():
     assert "alice" not in str(snap) and "boom" not in str(snap)
 
 
-def test_error_spike_alert_triggers_once_per_new_error_above_threshold(monkeypatch):
-    import threading
-
+def _spike_harness(monkeypatch):
     published = []
-    done = threading.Event()
+    monkeypatch.setattr(limits.metrics, "publish_tool_errors", lambda count=1: published.append(count))
+    # Run the publisher inline so assertions don't race a daemon thread.
     monkeypatch.setattr(
-        limits.metrics,
-        "publish_tool_errors",
-        lambda count=1: (published.append(count), done.set()),
+        limits.threading, "Thread", lambda target, args, daemon: SimpleNamespace(start=lambda: target(*args))
     )
-    quota = limits.ToolLimits(per_minute=20, per_day=100, clock=lambda: 0.0)
+    now = [0.0]
+    quota = limits.ToolLimits(per_minute=10_000, per_day=100_000, clock=lambda: now[0])
 
     def flaky(fail: bool = False) -> dict:
         if fail:
@@ -253,12 +252,52 @@ def test_error_spike_alert_triggers_once_per_new_error_above_threshold(monkeypat
         return {"results": [{"id": "1"}]}
 
     wrapped = quota.wrap(flaky, lambda: "alice", research=False)
+
+    def call(fail):
+        if fail:
+            with pytest.raises(ToolError):
+                wrapped(True)
+        else:
+            wrapped(False)
+
+    return quota, call, now, published
+
+
+def test_error_spike_alerts_once_per_window(monkeypatch):
+    """LIM-021: a tool at or above 20% errors over its last 10 minutes alerts once per window."""
+    quota, call, now, published = _spike_harness(monkeypatch)
     for _ in range(4):
-        wrapped(False)
-    with pytest.raises(ToolError):
-        wrapped(True)
-    assert done.wait(timeout=2.0)
-    assert quota.check_error_spikes() == []
+        call(False)
+    call(True)
     assert published == [1]
-    wrapped(False)
+    call(True)  # still spiking, but inside the cooldown
     assert published == [1]
+    now[0] += limits.SPIKE_WINDOW_SECONDS + 1
+    assert quota.check_error_spikes() == []  # the old calls aged out
+    for _ in range(4):
+        call(True)
+    assert published == [1]  # 4 calls is under the minimum sample
+    call(True)
+    assert published == [1, 1]
+
+
+def test_error_spike_after_long_healthy_run_still_alerts(monkeypatch):
+    """LIM-021: thousands of old successes don't dilute a fresh burst of errors."""
+    quota, call, now, published = _spike_harness(monkeypatch)
+    for _ in range(2_000):
+        call(False)
+    now[0] += limits.SPIKE_WINDOW_SECONDS + 1
+    for _ in range(8):
+        call(False)
+    call(True)
+    assert published == []  # 1/9
+    call(True)
+    assert published == [1]  # 2/10 in the window
+    assert quota.telemetry_snapshot()["flaky"]["calls"] == 2_010
+
+
+def test_error_spike_samples_are_bounded(monkeypatch):
+    quota, call, now, published = _spike_harness(monkeypatch)
+    for _ in range(limits.SPIKE_MAX_SAMPLES + 50):
+        call(False)
+    assert len(quota._recent["flaky"]) == limits.SPIKE_MAX_SAMPLES

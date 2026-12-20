@@ -45,6 +45,7 @@ only as psql variables (`_db.sh` `sql`).
 |---|---|---|
 | `ChurningMCP/RegisteredClients` | Startup and each registration (AUTH-014) | Alarms at 4,000 (Slack `churning-mcp-warnings`) and 5,000 (`churning-mcp-alerts`). |
 | `ChurningMCP/ToolErrorSpikes` | LIM-021 | CloudWatch, `us-east-1`. |
+| `ChurningMCP/DigestFailures` | DIG-024, DIG-027 (`public-mcp-digest --send`) | CloudWatch, `us-east-1`; needs an alarm (see PR). |
 | `/ready` | HTTP-007 | Uptime monitor. |
 
 | ID | Requirement | Verified by |

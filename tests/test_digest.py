@@ -662,3 +662,94 @@ def test_collect_pool_uses_document_assessments_and_promotional_offers():
     assert ranked_queries
     assert all("excluded_categories" in q and "(da.category = 'data_point') DESC" in q for q in ranked_queries)
     assert any("FROM promotional_offers" in q for q in queries)
+
+
+def _send_with(monkeypatch, smtp_factory, statements, subscribers=None, hours=36):
+    subscribers = subscribers or [{"owner": "oauth-alice", "email": "alice@example.com"}]
+
+    class FakeCursor:
+        def executemany(self, sql, params):
+            statements.append((sql, params))
+
+    class Conn:
+        closed = broken = autocommit = False
+
+        def cursor(self):
+            return FakeCursor()
+
+        def execute(self, sql, params=()):
+            statements.append((sql, params))
+            self._rows = subscribers if "FROM public_mcp_auth.users" in sql else []
+            return self
+
+        def fetchall(self):
+            return self._rows
+
+        def commit(self):
+            pass
+
+        def rollback(self):
+            pass
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr(digest, "_database_backend", lambda: SimpleNamespace(connect=lambda **kw: Conn()))
+    monkeypatch.setattr(digest, "collect_pool", lambda conn, hours=36, today=None: _sample_pool())
+    smtp_cfg = digest.SmtpSettings("smtp.test", 587, "sender@example.com", "app-pw", "sender@example.com")
+    return digest.send_digests(smtp_cfg, "example.ts.net", hours=hours, today=TODAY, smtp_factory=smtp_factory)
+
+
+def test_send_digests_prunes_old_sent_urls_outside_the_window(monkeypatch):
+    """DIG-026: dedupe rows past the retention period are deleted, never within the run's window."""
+    prune = "DELETE FROM public_mcp_auth.digest_sent WHERE sent_at < now() - make_interval(hours => %s)"
+    for hours, keep in ((36, digest.SENT_RETENTION_DAYS * 24), (24 * 60, 24 * 60)):
+        statements = []
+        assert _send_with(monkeypatch, lambda *a, **kw: _FakeSMTP(*a, **kw), statements, hours=hours) == (1, 0)
+        assert [params for sql, params in statements if sql == prune] == [(keep,)]
+
+
+@pytest.mark.parametrize("stage", ["connect", "starttls", "login"])
+def test_send_digests_reports_mail_server_failures_without_a_traceback(monkeypatch, capsys, stage):
+    """DIG-027: a mail server that can't be reached fails every subscriber, writes nothing, and leaks nothing."""
+
+    class BrokenSMTP(_FakeSMTP):
+        def __init__(self, *args, **kwargs):
+            if stage == "connect":
+                raise ConnectionRefusedError("refused")
+            super().__init__(*args, **kwargs)
+
+        def starttls(self):
+            if stage == "starttls":
+                raise smtplib.SMTPNotSupportedError("no tls")
+
+        def login(self, user, password):
+            if stage == "login":
+                raise smtplib.SMTPAuthenticationError(535, b"bad credentials for sender@example.com")
+
+    statements = []
+    subscribers = [
+        {"owner": "oauth-alice", "email": "alice@example.com"},
+        {"owner": "oauth-bob", "email": "bob@example.com"},
+    ]
+    assert _send_with(monkeypatch, BrokenSMTP, statements, subscribers=subscribers) == (0, 2)
+    assert not any(sql.lstrip().startswith(("INSERT", "DELETE", "UPDATE")) for sql, _ in statements)
+    err = capsys.readouterr().err
+    assert "Could not connect to the mail server" in err
+    assert "sender@example.com" not in err and "app-pw" not in err
+
+
+def test_digest_cli_publishes_failures_and_exits_nonzero(monkeypatch, capsys):
+    """DIG-024: any failed send exits 1 and publishes DigestFailures for the alarm."""
+    published = []
+    monkeypatch.setenv("FUNNEL_HOST", "example.ts.net")
+    monkeypatch.setenv("SMTP_USER", "me@example.com")
+    monkeypatch.setenv("SMTP_PASSWORD", "pw")
+    monkeypatch.setattr(digest.metrics, "publish_digest_failures", published.append)
+    monkeypatch.setattr(digest, "send_digests", lambda *a, **kw: (3, 2))
+    assert digest.main(["--send"]) == 1
+    assert published == [2]
+    assert "Sent 3 digest(s), 2 failed" in capsys.readouterr().out
+    monkeypatch.setattr(digest, "send_digests", lambda *a, **kw: (3, 0))
+    assert digest.main(["--send"]) == 0
+    assert published == [2]

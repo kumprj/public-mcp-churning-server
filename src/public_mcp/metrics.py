@@ -1,4 +1,4 @@
-"""CloudWatch metric for the persistent OAuth client-registration ceiling."""
+"""Best-effort CloudWatch metrics: registered-client ceiling, tool error spikes, and digest send failures."""
 
 import logging
 
@@ -30,3 +30,8 @@ def publish_registered_clients(count: int) -> None:
 def publish_tool_errors(count: int = 1) -> None:
     """Best effort: CloudWatch outage must not affect tool responses."""
     _put_count("ToolErrorSpikes", count, "Could not publish tool-error spike to CloudWatch")
+
+
+def publish_digest_failures(count: int) -> None:
+    """Best effort: the digest run already exits non-zero; this makes the failure reach the alarm."""
+    _put_count("DigestFailures", count, "Could not publish digest failure count to CloudWatch")
