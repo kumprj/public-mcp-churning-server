@@ -71,6 +71,10 @@ CLIENT_TOUCH_INTERVAL = 24 * 60 * 60
 ACCESS_CACHE_TTL = 30
 ACCESS_CACHE_MAX = 10_000
 CLIENT_METADATA_CACHE_MAX = 256
+# Ceiling checks reuse a row count for this long instead of counting on every registration and sign-in. Writes in
+# this process adjust it at once; the other server process's writes show up within this window. The per-IP and
+# global rate limits bound how far either process can overshoot a ceiling in that time.
+CEILING_COUNT_TTL = 60
 
 # Dynamic registration is open, so redirect URIs are allowlisted: an authorization code can only
 # ever be delivered to a known chat app or to a loopback address on the user's own machine. An entry ending in
@@ -424,6 +428,7 @@ class CognitoOAuthProvider:
         self.metadata_hosts = client_metadata_hosts() if metadata_hosts is None else metadata_hosts
         self._metadata_cache: OrderedDict[str, tuple[float, OAuthClientInformationFull | None]] = OrderedDict()
         self._access_cache: OrderedDict[str, tuple[float, dict[str, Any]]] = OrderedDict()
+        self._ceiling_counts: dict[str, tuple[float, int]] = {}
         self.client_count_publisher = client_count_publisher
 
     async def publish_client_count(self) -> None:
@@ -431,11 +436,26 @@ class CognitoOAuthProvider:
         if self.client_count_publisher is None:
             return
         try:
-            count = await self._store("count", "client")
+            count = await self._ceiling_count("client")
         except AuthStorageError:
             log.warning("Could not count registered clients; skipping the CloudWatch update")
             return
         await anyio.to_thread.run_sync(self.client_count_publisher, count)
+
+    async def _ceiling_count(self, kind: str) -> int:
+        """Unexpired `kind` records, from the cache when it is under CEILING_COUNT_TTL old."""
+        cached = self._ceiling_counts.get(kind)
+        now = time.monotonic()
+        if cached is None or now - cached[0] >= CEILING_COUNT_TTL:
+            count = await self._store("count", kind)
+            self._ceiling_counts[kind] = (now, count)
+            return count
+        return cached[1]
+
+    def _adjust_ceiling_count(self, kind: str, delta: int) -> None:
+        if kind in self._ceiling_counts:
+            fetched_at, count = self._ceiling_counts[kind]
+            self._ceiling_counts[kind] = (fetched_at, max(0, count + delta))
 
     async def _store(self, method: str, *args):
         try:
@@ -535,7 +555,7 @@ class CognitoOAuthProvider:
                     parts.path[:200],
                 )
                 raise RegistrationError("invalid_redirect_uri", "This redirect URI is not allowed on this server.")
-        if await self._store("count", "client") >= MAX_REGISTERED_CLIENTS:
+        if await self._ceiling_count("client") >= MAX_REGISTERED_CLIENTS:
             raise RegistrationError(
                 "invalid_client_metadata",
                 "Connector registration is full. The maintainer has been alerted and will resolve the issue. "
@@ -544,6 +564,7 @@ class CognitoOAuthProvider:
         now = time.time()
         data = client_info.model_dump(mode="json", exclude_none=True) | {"touched_at": now}
         await self._store("put", "client", _hash(client_info.client_id), data, now + CLIENT_IDLE_TTL)
+        self._adjust_ceiling_count("client", 1)
         await self.publish_client_count()
 
     # Authorization: send the browser to Cognito, then turn its callback into our own code.
@@ -551,7 +572,7 @@ class CognitoOAuthProvider:
     async def authorize(self, client: OAuthClientInformationFull, params: AuthorizationParams) -> str:
         if params.resource and params.resource.rstrip("/") != self.resource:
             raise AuthorizeError("invalid_target", "Tokens are only issued for this server's /mcp endpoint.")
-        if await self._store("count", "pending") >= MAX_PENDING_LOGINS:
+        if await self._ceiling_count("pending") >= MAX_PENDING_LOGINS:
             raise AuthorizeError("temporarily_unavailable", "Sign-in is busy right now. Try again in a few minutes.")
         pending = {
             "client_id": client.client_id,
@@ -570,6 +591,7 @@ class CognitoOAuthProvider:
         await self._store(
             "put", "pending", _hash(login_state), pending | {"verifier": verifier}, time.time() + LOGIN_TTL
         )
+        self._adjust_ceiling_count("pending", 1)
         challenge = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).decode().rstrip("=")
         query = urlencode(
             {
@@ -592,6 +614,7 @@ class CognitoOAuthProvider:
             return _page("Sign-in is temporarily unavailable. Please try again later.", 503)
         if pending is None:
             return _page("This sign-in link has expired. Start again from your chat app.", 400)
+        self._adjust_ceiling_count("pending", -1)
 
         def back_to_client(**params: str) -> RedirectResponse:
             uri = construct_redirect_uri(pending["redirect_uri"], state=pending["state"], **params)

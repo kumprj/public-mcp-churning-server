@@ -42,7 +42,7 @@ Every registry (one per secret link, one shared signed-in registry) exposes the 
 
 | Tool | Annotation | Behavior |
 |---|---|---|
-| `get_portfolio(include_closed=False)` | READ_ONLY | `{cards, count, total_count}` for the owner. |
+| `get_portfolio(include_closed=False)` | READ_ONLY | `{cards, count}` for the owner. |
 | `add_portfolio_card(...)` | WRITE | Saves one card; see TOOL-030-TOOL-038. |
 | `update_portfolio_card(card_id, …)` | OVERWRITE | Changes only supplied fields via backend `update_card`. |
 | `delete_portfolio_card(card_id)` | DELETE | Permanently deletes one of the owner's cards. |
@@ -65,7 +65,7 @@ Every registry (one per secret link, one shared signed-in registry) exposes the 
 
 | ID | Requirement | Verified by |
 |---|---|---|
-| TOOL-050 | `list_point_programs` MUST return `{programs, count, total_count}`. | `test_balances.py` |
+| TOOL-050 | `list_point_programs` MUST return `{programs, count}`. List results carry one `count`, never a separate `total_count`. | `test_balances.py`, `test_server.py` |
 | TOOL-051 | `get_point_balances` MUST return the owner's recorded totals with their dates. | `test_balances.py` |
 | TOOL-052 | `set_point_balance(program_code, balance, as_of=today)` MUST replace (not add to) one program's total, lowercasing and trimming the code. Backend validation errors (unknown program, older than the stored date) pass through. | `test_balances.py` |
 
@@ -96,8 +96,3 @@ Wrap backend `insights` functions with the owner from the connection. All `READ_
 | TOOL-070 | `report_outdated(target_kind ∈ {document, card, offer}, target_id, reason ∈ {outdated, wrong, other}, note)` MUST cap `note` at 300 chars and `target_id` at 200, and store through backend `quality.report_content` (which hashes the reporter and caps open reports). | `test_server.py` |
 | TOOL-071 | `get_digest_subscription` MUST return `eligible: false` with a reason when the owner has no signed-in user row with an email; otherwise `eligible`, `subscribed`, `has_saved_cards`, and a personalization note. A disabled account MUST fail. | `test_digest.py` |
 | TOOL-072 | `set_digest_subscription(enabled)` MUST refuse secret-link-only and disabled owners, update only `digest_enabled` for the owner's row, and never accept an email from input. | `test_digest.py` |
-
-## Open questions
-
-- `count` and `total_count` are always equal in portfolio and program results; either document why both exist
-  or drop one.

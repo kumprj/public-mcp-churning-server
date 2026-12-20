@@ -618,7 +618,8 @@ def test_registration_closes_at_the_client_ceiling(client, store, monkeypatch):
     assert "maintainer has been alerted" in full.json()["error_description"]
 
 
-def test_registration_publishes_current_client_count(store):
+def test_registration_publishes_current_client_count(store, monkeypatch):
+    monkeypatch.setattr(auth, "CEILING_COUNT_TTL", 0)  # the direct store.put below bypasses the provider's cache
     counts = []
     provider = auth.CognitoOAuthProvider(COGNITO, store, BASE, client_count_publisher=counts.append)
     asyncio.run(provider.publish_client_count())
@@ -840,3 +841,31 @@ def test_lifespan_publishes_client_count_and_closes_resources(monkeypatch, store
         assert published == [0]
         assert closed == []
     assert closed == ["store", "pools"]
+
+
+def test_ceiling_counts_are_cached_and_follow_local_writes(client, store, monkeypatch, cognito_tokens):
+    """AUTH-016: registrations and sign-ins reuse a row count instead of counting on every request."""
+    real_count, calls = store.count, []
+    monkeypatch.setattr(store, "count", lambda kind: calls.append(kind) or real_count(kind))
+    client_id = register(client).json()["client_id"]
+    register(client)
+    register(client)
+    authorize(client, client_id)
+    authorize(client, client_id)
+    # One count per kind; later registrations and sign-ins use the cached value plus local writes.
+    assert calls == ["client", "pending"]
+    monkeypatch.setattr(auth, "MAX_REGISTERED_CLIENTS", 3)
+    assert register(client).status_code == 400  # 3 registrations tracked locally, no recount
+    assert calls == ["client", "pending"]
+    monkeypatch.setattr(auth, "CEILING_COUNT_TTL", 0)
+    calls.clear()
+    register(client)
+    assert calls == ["client"]
+
+
+def test_consumed_logins_free_their_pending_slot(client, monkeypatch, cognito_tokens):
+    """AUTH-016: a finished sign-in lowers the cached pending count, so it doesn't hold a slot until refresh."""
+    monkeypatch.setattr(auth, "MAX_PENDING_LOGINS", 1)
+    client_id = register(client).json()["client_id"]
+    sign_in(client, cognito_tokens, client_id)
+    assert urlsplit(authorize(client, client_id).headers["location"]).netloc == urlsplit(COGNITO.domain).netloc

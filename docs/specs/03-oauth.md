@@ -36,6 +36,7 @@ federated Google. Implemented by `auth.CognitoOAuthProvider`.
 | AUTH-013 | A client record MUST expire 90 days after last use. Use MUST slide the expiry forward, writing at most once per 24 hours. | `test_oauth.py` |
 | AUTH-014 | Each successful registration MUST republish the registered-client count (best effort). | `test_oauth.py`, `test_metrics.py` |
 | AUTH-015 | Client records MUST be keyed by SHA-256 of the client ID. | `test_oauth.py` |
+| AUTH-016 | Ceiling checks (AUTH-012, AUTH-031) and the published client count MUST reuse a per-process row count for up to 60 s (`CEILING_COUNT_TTL`), adjusted at once by this process's registrations, new logins, and consumed logins. | `test_oauth.py` |
 
 ## Client ID Metadata Documents
 
@@ -87,7 +88,5 @@ federated Google. Implemented by `auth.CognitoOAuthProvider`.
 
 ## Open questions
 
-- Pending-login and client ceilings count rows with a full-table `count(*)` on each request; fine at 5,000 rows,
-  worth revisiting if ceilings grow.
 - Disabling a user revokes tokens through `scripts/user-access.sh`; a still-cached access token keeps working for
   up to 30 s in the running process (accepted by AUTH-054).

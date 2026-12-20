@@ -301,3 +301,66 @@ def test_error_spike_samples_are_bounded(monkeypatch):
     for _ in range(limits.SPIKE_MAX_SAMPLES + 50):
         call(False)
     assert len(quota._recent["flaky"]) == limits.SPIKE_MAX_SAMPLES
+
+
+def test_usage_log_reports_deltas_without_identifiers(caplog):
+    """LIM-023: one JSON line per period with per-tool counts since the last line; nothing when idle."""
+    import json
+    import logging
+
+    quota = limits.ToolLimits(per_minute=100, per_day=1000, clock=lambda: 0.0)
+
+    def search_data_points(q: str) -> dict:
+        if q == "boom":
+            raise ToolError("failed")
+        return {"results": [] if q == "none" else [{"id": "1"}]}
+
+    wrapped = quota.wrap(search_data_points, lambda: "alice", research=False)
+    wrapped("ok")
+    wrapped("none")
+    with pytest.raises(ToolError):
+        wrapped("boom")
+    caplog.set_level(logging.INFO, logger=limits.__name__)
+    quota.log_usage()
+    [record] = [r for r in caplog.records if r.getMessage().startswith("Tool usage ")]
+    usage = json.loads(record.getMessage().removeprefix("Tool usage "))
+    assert usage == {"search_data_points": {"calls": 3, "empty": 1, "errors": 1, "rate_limited": 0}}
+    assert "alice" not in record.getMessage() and "boom" not in record.getMessage()
+
+    caplog.clear()
+    quota.log_usage()
+    assert not caplog.records  # idle period
+
+    wrapped("ok")
+    quota.log_usage()
+    assert json.loads(caplog.records[-1].getMessage().removeprefix("Tool usage ")) == {
+        "search_data_points": {"calls": 1, "empty": 0, "errors": 0, "rate_limited": 0}
+    }
+    # The cumulative snapshot is unaffected by reporting.
+    assert quota.telemetry_snapshot()["search_data_points"]["calls"] == 4
+
+
+def test_server_logs_usage_periodically_and_on_shutdown(monkeypatch):
+    """LIM-023: the running server logs usage every USAGE_LOG_SECONDS and once more when it stops."""
+    import time as real_time
+
+    from starlette.testclient import TestClient
+
+    from public_mcp import server
+
+    class Counting(limits.ToolLimits):
+        logged = 0
+
+        def log_usage(self):
+            type(self).logged += 1
+
+    monkeypatch.setattr(limits, "USAGE_LOG_SECONDS", 0.05)
+    monkeypatch.setenv("MCP_SECRET_SLUGS", '{"alice": "' + "a" * 43 + '"}')
+    app = server.create_app(funnel_host="example.ts.net", tool_limits=Counting())
+    with TestClient(app, base_url="https://example.ts.net"):
+        deadline = real_time.monotonic() + 2
+        while Counting.logged < 2 and real_time.monotonic() < deadline:
+            real_time.sleep(0.02)
+        assert Counting.logged >= 2
+        running = Counting.logged
+    assert Counting.logged == running + 1

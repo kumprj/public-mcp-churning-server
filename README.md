@@ -352,7 +352,8 @@ limits what any one caller can do:
 Over a limit, HTTP callers get `429` with `Retry-After`, and tools return a short message
 the assistant can relay. Per-IP limits use the rightmost `X-Forwarded-For` entry, trusted
 only from a loopback peer (Tailscale Funnel's local proxy). Counters live in memory and
-reset on restart. Revoking a token in this process takes effect at once; a token deleted by
+reset on restart. Every hour (and at shutdown) the server logs one `Tool usage {...}` JSON line with per-tool
+call, empty-result, error, and rate-limited counts for that period, without accounts or queries. Revoking a token in this process takes effect at once; a token deleted by
 `scripts/user-access.sh` or the other server process stops working within 30 seconds.
 
 Admin scripts (run from the repo root on the server, Git Bash works):

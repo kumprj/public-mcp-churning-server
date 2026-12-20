@@ -989,3 +989,14 @@ def test_update_portfolio_card_matches_add_card_validation(monkeypatch):
         with pytest.raises(ToolError, match=message):
             update(5, **kwargs)
     assert len(calls) == 2
+
+
+def test_list_results_carry_count_only(monkeypatch):
+    """TOOL-050 / get_portfolio: one count per result, no redundant total_count."""
+    from public_mcp import server
+
+    monkeypatch.setattr(server._cards_backend(), "get_cards", lambda owner, include_closed=False: [{"id": 1}])
+    monkeypatch.setattr(server._balances_backend(), "list_programs", lambda: [{"code": "hyatt"}, {"code": "ur"}])
+    assert server.portfolio_tool("alice")() == {"cards": [{"id": 1}], "count": 1}
+    programs, _, _ = server.balance_tools("alice")
+    assert programs() == {"programs": [{"code": "hyatt"}, {"code": "ur"}], "count": 2}
