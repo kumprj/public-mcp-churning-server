@@ -1,24 +1,24 @@
 # Graph Report - public-mcp-churning-server  (2026-12-20)
 
 ## Corpus Check
-- 54 files · ~48,268 words
+- 54 files · ~48,280 words
 - Verdict: corpus is large enough that graph structure adds value.
 - Unclassified: 4 file(s) not represented in the graph (top: (none) 2, .example 1, .lock 1)
 
 ## Summary
-- 1231 nodes · 2047 edges · 82 communities (61 shown, 21 thin omitted)
-- Extraction: 90% EXTRACTED · 10% INFERRED · 0% AMBIGUOUS · INFERRED: 203 edges (avg confidence: 0.89)
+- 1231 nodes · 2029 edges · 94 communities (65 shown, 29 thin omitted)
+- Extraction: 91% EXTRACTED · 9% INFERRED · 0% AMBIGUOUS · INFERRED: 185 edges (avg confidence: 0.9)
 - Token cost: 0 input · 0 output
 
 ## Graph Freshness
-- Built from commit: `de9074f6`
+- Built from commit: `a11508ab`
 - Run `git rev-parse HEAD` and compare to check if the graph is stale.
 - Run `graphify update .` after code changes (no API cost).
 
 ## Community Hubs (Navigation)
 - digest.py
 - register
-- test_server.py
+- _cards_backend
 - Parameters
 - client
 - CognitoOAuthProvider
@@ -68,7 +68,7 @@
 - Statement
 - eval_tools.py
 - user-access.sh
-- create_app
+- test_every_public_tool_sanitizes_database_errors
 - sign_in
 - metrics.py
 - pull_request_template.md
@@ -87,7 +87,7 @@
 - _send_with
 - fixture
 - test_send_digests_reports_mail_server_failures_without_a_traceback
-- _database_backend
+- test_add_card_takes_the_owner_advisory_lock_first
 - Properties
 - RateLimiter
 - specs/README.md
@@ -98,18 +98,30 @@
 - 06 Daily digest
 - 08 Operations
 - metadata_routes
+- create_app
+- test_eval_llm_tools.py
+- _spike_harness
+- public_mcp
+- test_update_portfolio_card_database_error_sanitization
+- test_usage_log_reports_deltas_without_identifiers
+- test_card_cap
+- test_ready_reports_database_state_and_caches_the_check
+- test_only_heavy_public_tools_take_a_research_slot
+- test_server_logs_usage_periodically_and_on_shutdown
+- test_wrapped_tools_keep_their_signature
+- test_main_binds_loopback_without_access_log_or_proxy_headers
 
 ## God Nodes (most connected - your core abstractions)
 1. `create_app()` - 38 edges
 2. `CognitoOAuthProvider` - 26 edges
 3. `_build_server()` - 24 edges
-4. `client()` - 24 edges
+4. `send_digests()` - 21 edges
 5. `register()` - 21 edges
 6. `Tools` - 21 edges
-7. `send_digests()` - 21 edges
-8. `rpc()` - 19 edges
-9. `FakeDbConn` - 18 edges
-10. `planning_tools()` - 17 edges
+7. `rpc()` - 19 edges
+8. `FakeDbConn` - 18 edges
+9. `planning_tools()` - 17 edges
+10. `ToolLimits` - 15 edges
 
 ## Surprising Connections (you probably didn't know these)
 - `Planning tools` --references--> `find_transfer_routes()`  [INFERRED]
@@ -120,13 +132,13 @@
   docs/specs/04-tools.md → src/public_mcp/server.py
 - `Eligibility and opt-in` --references--> `set_digest_subscription()`  [INFERRED]
   docs/specs/06-digest.md → src/public_mcp/server.py
-- `Tokens` --references--> `signed_in_owner()`  [INFERRED]
-  docs/specs/03-oauth.md → src/public_mcp/auth.py
+- `Starter prompts` --references--> `list_point_programs()`  [INFERRED]
+  docs/specs/09-assistant-guidance.md → src/public_mcp/server.py
 
 ## Import Cycles
 - None detected.
 
-## Communities (82 total, 21 thin omitted)
+## Communities (94 total, 29 thin omitted)
 
 ### Community 0 - "digest.py"
 Cohesion: 0.06
@@ -136,25 +148,25 @@ Nodes (43): main(), _tool_map(), commit_if_supported(), build_for_owner(), _buil
 Cohesion: 0.17
 Nodes (12): _authorize_params(), register(), test_authorize_rejects_other_resources(), test_cancelled_login_returns_access_denied(), test_first_login_after_account_link_retries_once(), test_refused_authorization_is_logged(), test_refused_redirect_is_logged_without_query(), test_registration_allows_loopback() (+4 more)
 
-### Community 2 - "test_server.py"
-Cohesion: 0.15
-Nodes (9): _cards_backend(), _catalog_names(), test_add_card_saves_catalog_names_when_the_backend_offers_them(), test_delete_portfolio_card(), test_entry_points_load_dotenv_from_the_working_directory(), test_list_results_carry_count_only(), test_main_binds_loopback_without_access_log_or_proxy_headers(), test_ready_is_503_without_leaking_database_errors() (+1 more)
+### Community 2 - "_cards_backend"
+Cohesion: 0.29
+Nodes (4): _cards_backend(), _catalog_names(), test_add_card_saves_catalog_names_when_the_backend_offers_them(), test_list_results_carry_count_only()
 
 ### Community 3 - "Parameters"
 Cohesion: 0.04
 Nodes (47): AllowedPattern, Default, Description, Type, Description, Value, AWSTemplateFormatVersion, AllowedPattern (+39 more)
 
 ### Community 4 - "client"
-Cohesion: 0.13
-Nodes (16): client(), rpc(), test_assistant_guidance_and_private_labels(), test_get_portfolio_database_failure_is_sanitized(), test_links_and_tools(), test_mcp_2_0_discovery_metadata_and_output_schemas(), test_mcp_endpoints_are_stateless_json(), test_planning_tool_errors_are_sanitized() (+8 more)
+Cohesion: 0.18
+Nodes (14): _research_backend(), rpc(), test_assistant_guidance_and_private_labels(), test_delete_portfolio_card(), test_get_portfolio_database_failure_is_sanitized(), test_links_and_tools(), test_mcp_2_0_discovery_metadata_and_output_schemas(), test_mcp_endpoints_are_stateless_json() (+6 more)
 
 ### Community 6 - "build-and-test"
 Cohesion: 0.07
 Nodes (33): name, needs, runs-on, steps, timeout-minutes, jobs, build-and-test, lint (+25 more)
 
 ### Community 7 - "test_balances.py"
-Cohesion: 0.09
-Nodes (12): call_tool(), rpc(), test_balance_tools_are_link_scoped_and_replace_totals(), test_balance_validation_reason_reaches_the_model(), test_card_validation_reason_reaches_the_model(), test_database_failure_is_sanitized(), test_update_card_validation_reason_reaches_the_model(), test_run_cases_blocks_writes_by_default_and_scrubs_errors() (+4 more)
+Cohesion: 0.18
+Nodes (9): call_tool(), rpc(), test_balance_tools_are_link_scoped_and_replace_totals(), test_balance_validation_reason_reaches_the_model(), test_card_validation_reason_reaches_the_model(), test_database_failure_is_sanitized(), test_update_card_validation_reason_reaches_the_model(), test_tool_quota_is_per_owner() (+1 more)
 
 ### Community 8 - "Properties"
 Cohesion: 0.07
@@ -197,12 +209,12 @@ Cohesion: 0.14
 Nodes (4): _is_empty_result(), ToolCounters, ToolLimits, limited()
 
 ### Community 18 - "test_add_card_saves_bonus_msr_and_notes"
-Cohesion: 0.17
-Nodes (3): add_card_tool(), test_add_card_owner_and_retry(), test_add_card_saves_bonus_msr_and_notes()
+Cohesion: 0.12
+Nodes (8): add_card_tool(), _auth_store(), ready_check(), _database_backend(), _database_ready(), test_add_card_owner_and_retry(), test_add_card_saves_bonus_msr_and_notes(), test_ready_is_503_without_leaking_database_errors()
 
 ### Community 19 - "test_limits.py"
-Cohesion: 0.05
-Nodes (23): call(), Clock, limited_app(), _spike_harness(), test_bucket_allows_capacity_then_waits_and_refills(), test_bucket_memory_is_bounded(), test_card_cap(), test_client_ip() (+15 more)
+Cohesion: 0.12
+Nodes (9): Clock, limited_app(), test_bucket_allows_capacity_then_waits_and_refills(), test_bucket_memory_is_bounded(), test_client_ip(), test_daily_quota(), test_general_limit_and_unlimited_health(), test_register_is_limited_overall_across_ips() (+1 more)
 
 ### Community 20 - "Tools"
 Cohesion: 0.29
@@ -304,9 +316,9 @@ Nodes (6): EvalCase, EvalResult, ModelTurn, run_cases(), score_run(), summary()
 Cohesion: 0.67
 Nodes (5): cognito(), have_aws(), user-access.sh script, usage(), valid_email()
 
-### Community 52 - "create_app"
-Cohesion: 0.19
-Nodes (11): create_app(), lifespan(), log_usage_periodically(), _research_backend(), test_every_public_tool_sanitizes_database_errors(), failing(), failing_document(), test_health_endpoint() (+3 more)
+### Community 52 - "test_every_public_tool_sanitizes_database_errors"
+Cohesion: 0.33
+Nodes (5): test_every_public_tool_sanitizes_database_errors(), failing(), failing_document(), test_invalid_secrets(), test_planning_tools_bind_each_link_to_its_owner()
 
 ### Community 53 - "sign_in"
 Cohesion: 0.29
@@ -344,10 +356,6 @@ Nodes (9): 04 Tools, Error handling, Planning tools, Points balances, Reports an
 Cohesion: 0.29
 Nodes (4): cognito_tokens(), portfolio_owners(), published(), store()
 
-### Community 71 - "_database_backend"
-Cohesion: 0.12
-Nodes (6): _auth_store(), ready_check(), _database_backend(), _database_ready(), test_add_card_takes_the_owner_advisory_lock_first(), test_ready_reports_database_state_and_caches_the_check()
-
 ### Community 72 - "Properties"
 Cohesion: 0.33
 Nodes (6): Version, Properties, Type, AssumeRolePolicyDocument, ManagedPolicyArns, PreSignUpRole
@@ -372,25 +380,45 @@ Nodes (6): 06 Daily digest, Content, Eligibility and opt-in, Sending, Unsubscrib
 Cohesion: 0.33
 Nodes (5): 08 Operations, Admin scripts, Alerting, CI/CD, Cognito stack (`infra/cognito.yaml`, stack `churning-mcp-auth`, `us-east-1`)
 
+### Community 82 - "create_app"
+Cohesion: 0.20
+Nodes (6): create_app(), lifespan(), log_usage_periodically(), test_entry_points_load_dotenv_from_the_working_directory(), test_health_endpoint(), test_planning_tool_errors_are_sanitized()
+
+### Community 83 - "test_eval_llm_tools.py"
+Cohesion: 0.25
+Nodes (3): test_run_cases_blocks_writes_by_default_and_scrubs_errors(), executor(), test_run_cases_executes_multi_turn_tool_loop_and_summarizes()
+
+### Community 84 - "_spike_harness"
+Cohesion: 0.31
+Nodes (5): call(), _spike_harness(), test_error_spike_after_long_healthy_run_still_alerts(), test_error_spike_alerts_once_per_window(), test_error_spike_samples_are_bounded()
+
+### Community 86 - "test_update_portfolio_card_database_error_sanitization"
+Cohesion: 0.33
+Nodes (4): test_update_portfolio_card_database_error_sanitization(), test_update_portfolio_card_owner_sanitization(), test_update_portfolio_card_success_and_opened_on(), mock_update()
+
+### Community 87 - "test_usage_log_reports_deltas_without_identifiers"
+Cohesion: 0.40
+Nodes (3): test_telemetry_counts_calls_empty_errors_and_rate_limits(), search_data_points(), test_usage_log_reports_deltas_without_identifiers()
+
 ## Knowledge Gaps
 - **1 isolated node(s):** `public-mcp`
   These have ≤1 connection - possible missing edges or undocumented components. (Counts symbols only; 553 node(s) total have ≤1 connection when file, concept and rationale nodes are included.)
-- **21 thin communities (<3 nodes) omitted from report** — run `graphify query` to explore isolated nodes.
+- **29 thin communities (<3 nodes) omitted from report** — run `graphify query` to explore isolated nodes.
 
 ## Suggested Questions
 _Questions this graph is uniquely positioned to answer:_
 
-- **Why does `create_app()` connect `create_app` to `digest.py`, `test_server.py`, `client`, `CognitoOAuthProvider`, `PostgresAuthStore`, `public_mcp/server.py`, `auth.py`, `_build_server`, `FakeDbConn`, `_database_backend`?**
-  _High betweenness centrality (0.043) - this node is a cross-community bridge._
+- **Why does `create_app()` connect `create_app` to `digest.py`, `client`, `CognitoOAuthProvider`, `PostgresAuthStore`, `public_mcp/server.py`, `auth.py`, `test_add_card_saves_bonus_msr_and_notes`, `_build_server`, `FakeDbConn`, `test_every_public_tool_sanitizes_database_errors`, `test_update_portfolio_card_database_error_sanitization`, `test_ready_reports_database_state_and_caches_the_check`?**
+  _High betweenness centrality (0.048) - this node is a cross-community bridge._
 - **Are the 4 inferred relationships involving `create_app()` (e.g. with `Layout` and `health_check()`) actually correct?**
   _`create_app()` has 4 INFERRED edges - model-reasoned connections that need verification._
 - **What connects `public-mcp` to the rest of the system?**
   _1 weakly-connected nodes found - possible documentation gaps or missing edges._
 - **Should `digest.py` be split into smaller, more focused modules?**
   _Cohesion score 0.056943056943056944 - nodes in this community are weakly interconnected._
-- **Why does `CognitoOAuthProvider` connect `CognitoOAuthProvider` to `auth.py`, `_build_server`, `create_app`, `._client_from_document`, `.handle_callback`, `03 OAuth sign-in`?**
-  _High betweenness centrality (0.041) - this node is a cross-community bridge._
+- **Why does `CognitoOAuthProvider` connect `CognitoOAuthProvider` to `auth.py`, `_build_server`, `._client_from_document`, `.handle_callback`, `03 OAuth sign-in`, `create_app`?**
+  _High betweenness centrality (0.032) - this node is a cross-community bridge._
 - **Are the 3 inferred relationships involving `_build_server()` (e.g. with `Invariants` and `Recipes`) actually correct?**
   _`_build_server()` has 3 INFERRED edges - model-reasoned connections that need verification._
-- **Should `test_server.py` be split into smaller, more focused modules?**
-  _Cohesion score 0.14705882352941177 - nodes in this community are weakly interconnected._
+- **Should `Parameters` be split into smaller, more focused modules?**
+  _Cohesion score 0.041666666666666664 - nodes in this community are weakly interconnected._
