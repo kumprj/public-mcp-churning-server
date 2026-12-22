@@ -174,6 +174,9 @@ When the credentials page asks, enter only the secret part of the URL.
 | `delete_portfolio_card` | Permanently removes a card from this connection's portfolio. |
 | `get_point_balances` | Reads this connection's points totals and their dates. |
 | `set_point_balance` | Replaces one program's total; rejected if a newer-dated balance exists. |
+| `get_inquiries` | Reads this connection's saved hard inquiries, with counts per bureau. |
+| `record_inquiries` | Saves inquiries pasted from Credit Karma or a credit report for one bureau; ones already saved are skipped. |
+| `delete_inquiry` | Removes one inquiry saved by mistake. |
 | `list_point_programs` | Lists supported program codes. |
 | `get_digest_subscription` | Checks whether this signed-in account is subscribed to daily digest emails. |
 | `set_digest_subscription` | Opts this signed-in account in or out of daily digest emails. |
@@ -360,7 +363,7 @@ Admin scripts (run from the repo root on the server, Git Bash works):
 
 | Script | What it does |
 | --- | --- |
-| `bash scripts/create-db-role.sh [--rotate]` | Creates a `public_mcp` role: read-only on backend tables except personal ones (transactions, inquiries, imports, digests, pipeline jobs), insert/update on `cards` and `point_balances`, owner of `public_mcp_auth`, 15s statement timeout, 20 connections. Verifies it, then points `.env` at it. Re-run after backend migrations add research tables. |
+| `bash scripts/create-db-role.sh [--rotate]` | Creates a `public_mcp` role: read-only on backend tables except personal ones (transactions, credit reports, imports, digests, pipeline jobs), insert/update on `cards` and `point_balances`, insert/delete on `inquiries`, owner of `public_mcp_auth`, 15s statement timeout, 20 connections. Verifies it, then points `.env` at it. Re-run after backend migrations add research tables. |
 | `bash scripts/user-access.sh list` | Signed-in accounts and their status. |
 | `bash scripts/user-access.sh digest on/off <email>` | Enables or disables daily digest emails for one signed-in account. |
 | `bash scripts/user-access.sh disable <email>` / `enable <email>` | Blocks one person now: refuses sign-in and revokes their tokens (and disables them in Cognito when the AWS CLI is set up). Data is kept. |

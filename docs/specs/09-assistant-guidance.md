@@ -38,5 +38,5 @@ and starter prompts (`onboarding.py`). These shape model behavior and are produc
 |---|---|---|
 | GUIDE-020 | Default cases MUST cover every starter prompt plus representative user questions (5/24, transfers, retention). | `test_eval_llm_tools.py` |
 | GUIDE-021 | A case MUST fail on a missing required tool, no match among "any" tools, a forbidden tool, a forbidden phrase (e.g. "guaranteed approval"), or an empty answer; score = 100 − 25 per issue, floored at 0. | `test_eval_llm_tools.py` |
-| GUIDE-022 | Write tools (`add_portfolio_card`, `update_portfolio_card`, `delete_portfolio_card`, `set_point_balance`, `set_digest_subscription`, `report_outdated`) MUST be blocked with a dry-run result unless `--allow-writes`. | `test_eval_llm_tools.py` |
+| GUIDE-022 | Write tools (`add_portfolio_card`, `update_portfolio_card`, `delete_portfolio_card`, `set_point_balance`, `record_inquiries`, `delete_inquiry`, `set_digest_subscription`, `report_outdated`) MUST be blocked with a dry-run result unless `--allow-writes`. | `test_eval_llm_tools.py` |
 | GUIDE-023 | Tool exceptions MUST reach the external model only as `Tool failed (<ExceptionType>)`, never the message. | `test_eval_llm_tools.py` |

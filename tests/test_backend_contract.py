@@ -25,9 +25,9 @@ CREATE_ROLE_SCRIPT = REPO_ROOT / "scripts" / "create-db-role.sh"
 # Expected positional arg counts (including leading `owner`) passed by server.planning_tools.
 INSIGHTS_CALLS: dict[str, int] = {
     "five_24": 2,
-    "application_rules": 5,
-    "next_card_recommendation": 5,
-    "application_roadmap": 4,
+    "application_rules": 6,
+    "next_card_recommendation": 6,
+    "application_roadmap": 5,
     "card_renewal": 3,
     "transfer_routes": 2,
     "deadlines": 3,
@@ -46,6 +46,7 @@ PUBLIC_TABLES_TO_READ = (
     "transfer_partners",
     "cards",
     "point_balances",
+    "inquiries",
     "card_credits",
 )
 
@@ -89,12 +90,13 @@ def test_insights_signatures_match_planning_tools():
 
 
 def test_backend_helper_modules_match_expected_api():
-    from churning_mcp import balances, cards, db, digest, quality, reddit, rules
+    from churning_mcp import balances, cards, db, digest, inquiries, quality, reddit, rules
 
     for mod, attrs in (
         (db, ("connect",)),
         (balances, ("list_programs", "get_balances", "set_balances")),
         (cards, ("get_cards", "update_card", "delete_card", "canonical_card")),
+        (inquiries, ("get_inquiries", "summary", "record_inquiries", "delete_inquiry")),
         (quality, ("report_content",)),
         (digest, ("collect", "render", "render_html")),
     ):
@@ -132,6 +134,7 @@ def test_public_mcp_db_role_least_privilege():
         for table, privs in (
             ("cards", ("INSERT", "UPDATE", "DELETE")),
             ("point_balances", ("INSERT", "UPDATE")),
+            ("inquiries", ("INSERT", "DELETE")),
             ("search_misses", ("INSERT",)),
             ("content_reports", ("INSERT",)),
         ):

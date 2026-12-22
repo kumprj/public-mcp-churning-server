@@ -44,6 +44,14 @@ def isolated_backend(monkeypatch):
     monkeypatch.setattr(server, "_database_backend", lambda: database)
     balances = SimpleNamespace(list_programs=unavailable, get_balances=unavailable, set_balances=unavailable)
     monkeypatch.setattr(server, "_balances_backend", lambda: balances)
+    # Recommendations read saved inquiries, so "none saved" is the default rather than unavailable.
+    inquiries = SimpleNamespace(
+        get_inquiries=lambda owner: [],
+        summary=unavailable,
+        record_inquiries=unavailable,
+        delete_inquiry=unavailable,
+    )
+    monkeypatch.setattr(server, "_inquiries_backend", lambda: inquiries)
     cards = SimpleNamespace(
         get_cards=lambda owner, include_closed=False: [
             {k: (backend._f(v) if k in {"annual_fee", "msr_amount", "msr_spent"} else v) for k, v in row.items()}

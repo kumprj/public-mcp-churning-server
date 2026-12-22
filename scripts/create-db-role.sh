@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Give this server its own least-privilege Postgres role, so a bug or compromise here can't read personal backend
-# data (transactions, inquiries), alter research data, or tie up the database. Run from the repo root on the
+# data (transactions, credit reports), alter research data, or tie up the database. Run from the repo root on the
 # server machine (Git Bash works), then restart the server:
 #
 #   bash scripts/create-db-role.sh            # create the role (or refresh its grants), point .env at it
@@ -8,7 +8,8 @@
 #
 # Safe to re-run: it re-applies grants (do this after backend migrations add research tables). The role gets:
 #   read-only access to backend tables, except the personal ones below; insert/update on cards and
-#   point_balances, and delete on cards (card_credits rows cascade as the table owner); insert-only on search_misses
+#   point_balances, and delete on cards (card_credits rows cascade as the table owner); insert/delete on inquiries;
+#   insert-only on search_misses
 #   (it can't read the miss log back) and insert on content_reports (user reports); ownership of the
 #   public_mcp_auth schema (so public-mcp-migrate keeps working);
 #   a 15s statement timeout, 30s idle-in-transaction timeout, 5s lock timeout, and at most 20 connections.
@@ -20,7 +21,7 @@ require_db
 
 ROLE=public_mcp
 # Backend tables this server never needs: personal finance data and pipeline internals.
-PERSONAL_TABLES="transactions transaction_imports inquiries digest_sent pipeline_jobs schema_migrations search_misses assessment_batches assessment_failures"
+PERSONAL_TABLES="transactions transaction_imports credit_reports credit_report_accounts digest_sent pipeline_jobs schema_migrations search_misses assessment_batches assessment_failures"
 ROTATE=false
 [[ "${1:-}" == "--rotate" ]] && ROTATE=true
 
@@ -57,6 +58,7 @@ SELECT format('REVOKE ALL ON TABLE public.%I FROM %I', tablename, :'role')
   FROM pg_tables WHERE schemaname = 'public' AND tablename = ANY (:'personal'::text[]) \\gexec
 GRANT INSERT, UPDATE ON public.cards, public.point_balances TO :\"role\";
 GRANT DELETE ON public.cards TO :\"role\";
+GRANT INSERT, DELETE ON public.inquiries TO :\"role\";
 SELECT format('GRANT INSERT ON public.search_misses TO %I', :'role')
   WHERE to_regclass('public.search_misses') IS NOT NULL \\gexec
 SELECT format('GRANT INSERT ON public.content_reports TO %I', :'role')
@@ -65,6 +67,7 @@ SELECT format('GRANT USAGE ON SEQUENCE %s TO %I', pg_get_serial_sequence('public
   FROM unnest(ARRAY['search_misses', 'content_reports']) AS t WHERE to_regclass('public.' || t) IS NOT NULL \\gexec
 SELECT format('GRANT USAGE ON SEQUENCE %s TO %I', pg_get_serial_sequence('public.cards', 'id'), :'role')
   WHERE pg_get_serial_sequence('public.cards', 'id') IS NOT NULL \\gexec
+SELECT format('GRANT USAGE ON SEQUENCE %s TO %I', pg_get_serial_sequence('public.inquiries', 'id'), :'role') \\gexec
 SELECT format('ALTER SCHEMA public_mcp_auth OWNER TO %I', :'role')
   FROM pg_namespace WHERE nspname = 'public_mcp_auth' \\gexec
 SELECT format('ALTER TABLE public_mcp_auth.%I OWNER TO %I', tablename, :'role')
