@@ -103,6 +103,11 @@ DEFAULT_CASES: tuple[EvalCase, ...] = (
         expected_all_tools=("find_transfer_routes",),
     ),
     EvalCase(
+        name="user:elite_status_plan",
+        prompt="I have 4,000 MQDs so far this year. How far am I from Delta Gold, counting my cards?",
+        expected_all_tools=("plan_elite_status",),
+    ),
+    EvalCase(
         name="user:retention_data_points",
         prompt="What retention offers are people getting on the Amex Platinum lately?",
         expected_any_tools=("lookup_retention_playbook", "search_data_points"),

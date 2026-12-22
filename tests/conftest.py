@@ -73,6 +73,7 @@ def isolated_backend(monkeypatch):
         application_roadmap=unavailable,
         card_renewal=unavailable,
         transfer_routes=unavailable,
+        elite_status_plan=unavailable,
         deadlines=unavailable,
         active_offers=unavailable,
     )

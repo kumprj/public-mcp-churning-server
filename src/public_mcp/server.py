@@ -328,6 +328,7 @@ PUBLIC_TOOLS = (
     "lookup_card_details",
     "lookup_shutdown_risk",
     "get_cabin_products",
+    "get_elite_status",
     "lookup_manufactured_spend",
     "get_promotional_offers",
     "sample_recent_documents",
@@ -366,12 +367,13 @@ def assistant_instructions() -> str:
         "tool is available, cite dated sources, and say which figure is newer. When the newer figure contradicts "
         "a tool's data, offer to flag it with report_outdated (or do so if the user asks); it is only reviewed, "
         "never applied automatically. "
-        "For personal questions (next card, eligibility, 5/24, annual fees, renewals, deadlines, transfers) Use "
+        "For personal questions (next card, eligibility, 5/24, annual fees, renewals, deadlines, transfers, "
+        "airline status) Use "
         "get_portfolio and the portfolio tools: check_chase_5_24, evaluate_card_application_rules, "
         "get_next_card_recommendation, plan_application_roadmap, evaluate_card_renewal, get_upcoming_deadlines, "
-        "find_transfer_routes. They are only as complete as the saved cards, and a tool error does not mean the "
-        "portfolio is empty. When an empty portfolio would materially limit the answer, suggest adding cards in one "
-        "friendly sentence after the answer, at most once per conversation and never more, and not after the user "
+        "find_transfer_routes, plan_elite_status. They are only as complete as the saved cards, and a tool error does "
+        "not mean the portfolio is empty. When an empty portfolio would materially limit the answer, suggest adding "
+        "cards in one friendly sentence after the answer, at most once per conversation and never more, and not after the user "
         "declines. "
         "To add cards, use add_portfolio_card for each card after lookup_card_details supplies issuer, fee, "
         "business, and 5/24 status; ask only for what's missing. A ballpark opening date is fine: save the first "
@@ -721,6 +723,35 @@ def planning_tools(owner):
         or hotel program, with ratios, listing currencies the saved cards earn first. Present all routes."""
         return _run("find transfer routes", _insights_backend().transfer_routes, target_loyalty_program.strip()[:100])
 
+    def plan_elite_status(
+        program: str,
+        current_points: int = 0,
+        target_tier: str | None = None,
+        year: int | None = None,
+        card_points_posted: bool = False,
+    ) -> dict:
+        """How far the user is from an airline status tier (American, Delta, United, Alaska, Southwest, Aeroplan),
+        counting what their saved open cards add: head starts such as Delta's MQD Headstart, anniversary points,
+        card-granted status, and the card spend that would close the gap.
+        current_points is the qualifying balance (MQD, PQP, Loyalty Points, status points, TQP, SQC) from their
+        airline account: ask for it, never infer it from redeemable miles. Set card_points_posted=True if that balance
+        already includes this year's card points, or they are counted twice; ask if unsure. target_tier defaults to the
+        next tier up; year is the year points are earned in and defaults to the current one. spend_needed is for one
+        card alone and ignores spend already made toward a cap. Check evaluate_card_application_rules before suggesting
+        anything in cards_not_held. Relay the note, and say when a tier is provisional."""
+        if not 0 <= current_points <= MAX_BONUS_POINTS:
+            raise ToolError(f"current_points must be between 0 and {MAX_BONUS_POINTS:,}.")
+        return _run(
+            "plan elite status",
+            _insights_backend().elite_status_plan,
+            program.strip()[:MAX_PROGRAM_LENGTH],
+            current_points,
+            target_tier.strip()[:MAX_PROGRAM_LENGTH] if target_tier else None,
+            year,
+            card_points_posted,
+            date.today(),
+        )
+
     def get_upcoming_deadlines(days: int = 30) -> dict:
         """Upcoming dates from the saved portfolio in the next 0-366 days: minimum-spend deadlines, annual-fee
         anniversaries (estimates, not billing dates), and 5/24 drop-offs."""
@@ -749,6 +780,7 @@ def planning_tools(owner):
         plan_application_roadmap,
         evaluate_card_renewal,
         find_transfer_routes,
+        plan_elite_status,
         get_upcoming_deadlines,
     )
     return cheap, get_active_offers

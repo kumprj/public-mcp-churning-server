@@ -29,7 +29,8 @@ Every registry (one per secret link, one shared signed-in registry) exposes the 
 `search_card_offers`, `evaluate_point_valuation`, `simulate_manufactured_spend_fees`, `search_data_points`*,
 `get_document`, `get_document_context`*, `get_search_coverage`*, `get_award_booking_window`, `get_offer_history`,
 `lookup_retention_playbook`*, `estimate_award_redemption_value`, `lookup_reconsideration_guide`,
-`lookup_card_details`, `lookup_shutdown_risk`*, `get_cabin_products`, `lookup_manufactured_spend`*,
+`lookup_card_details`, `lookup_shutdown_risk`*, `get_cabin_products`, `get_elite_status`,
+`lookup_manufactured_spend`*,
 `get_promotional_offers`, `sample_recent_documents`*.
 
 \* In `RESEARCH_TOOLS`: takes a host-wide research slot.
@@ -90,6 +91,7 @@ Wrap backend `insights` functions with the owner from the connection. All `READ_
 | `plan_application_roadmap(goal_program, months_ahead=12)` | program ≤64. |
 | `evaluate_card_renewal(card_id)` | positive `card_id`. |
 | `find_transfer_routes(target_loyalty_program)` | ≤100. |
+| `plan_elite_status(program, current_points=0, target_tier, year, card_points_posted=False)` | program and tier ≤64 (truncated), `current_points` 0-10,000,000. |
 | `get_upcoming_deadlines(days=30)` | Range enforced by backend (0-366). |
 | `get_active_offers(issuer, product, lookback_days=90, limit=10)` | issuer ≤100, product ≤200, `limit` clamped 1-25. Research slot. |
 

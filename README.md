@@ -201,6 +201,7 @@ When the credentials page asks, enter only the secret part of the URL.
 | `plan_application_roadmap` | Month-by-month 5/24 slot projection and suggested application order. |
 | `evaluate_card_renewal` | Evaluates whether to keep, ask for retention, or downgrade a saved card. |
 | `find_transfer_routes` | Lists bank currencies that transfer to an airline or hotel program, with ratios. |
+| `plan_elite_status` | Distance to an airline status tier from your current balance, counting head starts and anniversary points from saved cards. |
 | `get_upcoming_deadlines` | Upcoming minimum-spend deadlines, annual-fee anniversaries, and 5/24 drop-offs. |
 | `get_active_offers` | Infers currently available sign-up bonuses from recent mentions and tracked offers. |
 | `lookup_card_details` | Standard details, annual fees and fee history, business status, and 5/24 reporting for ~95 cards. |
@@ -210,6 +211,7 @@ When the credentials page asks, enter only the secret part of the URL.
 | `search_data_points`, `get_document`, `get_document_context`, `get_search_coverage` | Dated Reddit, blog, and wiki evidence search. `get_document` pages long bodies (`offset`, `max_chars`, default 12,000 characters). |
 | `lookup_retention_playbook`, `lookup_reconsideration_guide`, `lookup_shutdown_risk` | Retention, reconsideration, and account-shutdown guidance with community data points. |
 | `get_cabin_products` | Premium cabin seats by airline and aircraft, layout ratings, seat tips, and aeroLOPA seat-map links. |
+| `get_elite_status` | Airline status tiers, thresholds, alliance equivalents, and cards that help earn them, for American, Delta, United, Alaska, Southwest, and Aeroplan. |
 | `simulate_manufactured_spend_fees`, `lookup_manufactured_spend` | Fee math, debit-loop mechanics and risks, and recent manufactured-spending reports. |
 | `report_outdated` | Flags a source, catalog card, or tracked offer as outdated or wrong. Reports wait for a person to review; nothing changes automatically. |
 | `sample_recent_documents` | A random sample of recently ingested sources with their AI label and embedding status, for spot checks. |
