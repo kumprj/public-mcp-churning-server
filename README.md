@@ -105,12 +105,26 @@ You can also save points totals: **Save my Chase Ultimate Rewards balance as 80,
 points.** A new amount replaces the old one. These are numbers you report, not a live
 link to your bank.
 
+### 6. Add your hard inquiries (optional)
+
+Some issuers are reported to be sensitive to recent credit pulls. Copy just the inquiry
+lines from Credit Karma or a credit report, and name the bureau (TransUnion, Equifax, or
+Experian):
+
+> Save these TransUnion inquiries: [paste the lines]
+
+Application checks, next-card picks, and your roadmap then warn you when recent pulls could
+matter. The warnings come from community reports and never rule a card out. Pasting the
+same inquiries again won't duplicate them, and you can ask to see or delete them.
+
+Don't paste the whole report: it can include your name, address, and employer.
+
 Never share card numbers, security codes, passwords, or logins. The assistant never
 needs them.
 
 ## What to ask
 
-Cards and balances stay with your account across conversations. Goals, spending, and which
+Cards, balances, and inquiries stay with your account across conversations. Goals, spending, and which
 benefits you use aren't saved, so mention them when asked.
 
 | Ask | What you get |
@@ -118,6 +132,7 @@ benefits you use aren't saved, so mention them when asked.
 | Given my cards, what should I get next for a hotel trip? | Ideas that skip cards you hold and account for 5/24 and issuer rules. |
 | Are my annual fees worth paying? | Starts from your saved fees and asks which benefits you use. |
 | Am I eligible for the Bilt Palladium bonus? | Issuer rules checked against your history, with anything missing named. |
+| Do I have too many recent inquiries for a US Bank card? | Your saved pulls by bureau, and what people report about that issuer. |
 | Where should I transfer 100,000 Chase points? | Several airline and hotel options with ratios and caveats, not just one. |
 | What's the best business class seat on Qatar's A350? | Seat product, layout, best seats, and a seat-map link. |
 | Is a 2-3-2 business class worth booking? | How the layout rates (1-2-1 good, 2-3-2 poor) plus seat-picking tips. |
@@ -181,7 +196,7 @@ When the credentials page asks, enter only the secret part of the URL.
 | `get_digest_subscription` | Checks whether this signed-in account is subscribed to daily digest emails. |
 | `set_digest_subscription` | Opts this signed-in account in or out of daily digest emails. |
 | `check_chase_5_24` | Chase 5/24 status from the saved portfolio, including drop-off dates. |
-| `evaluate_card_application_rules` | Checks the saved portfolio against issuer velocity and card-limit rules. |
+| `evaluate_card_application_rules` | Checks the saved portfolio against issuer velocity and card-limit rules, and warns about recent saved inquiries. |
 | `get_next_card_recommendation` | Ranks tracked offers by first-year net value against the saved portfolio. |
 | `plan_application_roadmap` | Month-by-month 5/24 slot projection and suggested application order. |
 | `evaluate_card_renewal` | Evaluates whether to keep, ask for retention, or downgrade a saved card. |
@@ -348,6 +363,7 @@ limits what any one caller can do:
 | Search and document-scan calls running at once (`server.RESEARCH_TOOLS`, `get_active_offers`) | 4 | `CONCURRENT_RESEARCH_CALLS` |
 | Database connections per pool (3 pools per process) | 2 | `DB_POOL_SIZE` |
 | Cards per portfolio, note length | 100, 2,000 characters | `server.MAX_CARDS_PER_OWNER`, `MAX_NOTES_LENGTH` |
+| Inquiries per account, pasted text length | 300, 20,000 characters | `server.MAX_INQUIRIES_PER_OWNER`, `MAX_INQUIRY_TEXT` |
 | Registered clients, logins in progress | 5,000, 2,000 | `auth.MAX_REGISTERED_CLIENTS`, `MAX_PENDING_LOGINS` |
 | Unused registered client kept for | 90 days | `auth.CLIENT_IDLE_TTL` |
 | Access-token check reused for | 30 seconds | `auth.ACCESS_CACHE_TTL` |
