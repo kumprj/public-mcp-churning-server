@@ -15,6 +15,7 @@ OWNER_TOOLS = {
     "plan_application_roadmap": ("application_roadmap", {}),
     "evaluate_card_renewal": ("card_renewal", {"card_id": 7}),
     "find_transfer_routes": ("transfer_routes", {"target_loyalty_program": "hyatt"}),
+    "plan_elite_status": ("elite_status_plan", {"program": "Delta"}),
     "get_upcoming_deadlines": ("deadlines", {}),
     "get_active_offers": ("active_offers", {}),
 }
@@ -974,6 +975,28 @@ def test_planning_tools_pass_today_as_the_reference_date(monkeypatch):
     seen.clear()
     tools["check_chase_5_24"](as_of=date(2025, 6, 1))
     assert seen["five_24"] == ("alice", date(2025, 6, 1))
+
+
+def test_plan_elite_status_bounds_input_and_hides_the_owner(monkeypatch):
+    from public_mcp import server
+
+    seen = []
+
+    def plan(*args):
+        seen.append(args)
+        raise ValueError("Unknown tier for alice")
+
+    monkeypatch.setattr(server._insights_backend(), "elite_status_plan", plan)
+    tool = {fn.__name__: fn for fn in server.planning_tools("alice")[0]}["plan_elite_status"]
+    for points in (-1, server.MAX_BONUS_POINTS + 1):
+        with pytest.raises(ToolError, match="current_points"):
+            tool("Delta", current_points=points)
+    assert not seen
+    with pytest.raises(ToolError, match="Unknown tier for this portfolio"):
+        tool(" Delta " + "x" * 200, 1000, " Gold ", 2027, True)
+    owner, program, points, target, year, posted, _today = seen[0]
+    assert (owner, points, target, year, posted) == ("alice", 1000, "Gold", 2027, True)
+    assert len(program) == server.MAX_PROGRAM_LENGTH
 
 
 def test_update_portfolio_card_matches_add_card_validation(monkeypatch):

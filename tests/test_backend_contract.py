@@ -30,6 +30,7 @@ INSIGHTS_CALLS: dict[str, int] = {
     "application_roadmap": 5,
     "card_renewal": 3,
     "transfer_routes": 2,
+    "elite_status_plan": 7,
     "deadlines": 3,
     "active_offers": 6,
 }
@@ -44,6 +45,8 @@ PUBLIC_TABLES_TO_READ = (
     "inferred_offer_history",
     "programs",
     "transfer_partners",
+    "elite_status_tiers",
+    "status_card_boosts",
     "cards",
     "point_balances",
     "inquiries",
