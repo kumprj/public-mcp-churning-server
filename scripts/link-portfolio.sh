@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
-# Point a signed-in (OAuth) user at an existing secret-link portfolio, so both reach the same cards and balances.
+# Point a signed-in (OAuth) user at an existing secret-link portfolio, so both reach the same cards, balances and inquiries.
 #
 # Run from the repo root on the server machine (Git Bash works):
 #   bash scripts/link-portfolio.sh
 #   bash scripts/link-portfolio.sh friend@gmail.com friend     # skip the menus
 #
 # Expects ../churning-mcp next to this repo with its Postgres running in Docker Compose. Reads only the owner
-# names from MCP_SECRET_SLUGS in .env, never the secrets. Refuses to switch if the sign-in already has cards or
-# balances of its own (they would be hidden), and asks before changing anything. The change is one transaction.
+# names from MCP_SECRET_SLUGS in .env, never the secrets. Refuses to switch if the sign-in already has cards,
+# balances or inquiries of its own (they would be hidden), and asks before changing anything. The change is one transaction.
 
 set -euo pipefail
 
@@ -67,21 +67,22 @@ fi
 
 # 3. Safety checks.
 count() { sql "SELECT (SELECT count(*) FROM cards WHERE owner = :'o') || '|' ||
-  (SELECT count(*) FROM point_balances WHERE owner = :'o');" "o=$1"; }
+  (SELECT count(*) FROM point_balances WHERE owner = :'o') || '|' ||
+  (SELECT count(*) FROM inquiries WHERE owner = :'o');" "o=$1"; }
 from_counts="$(count "$from_owner")"
 to_counts="$(count "$target")"
-IFS='|' read -r from_cards from_balances <<< "$from_counts"
-IFS='|' read -r to_cards to_balances <<< "$to_counts"
-[[ "$from_cards$from_balances$to_cards$to_balances" =~ ^[0-9]+$ ]] || fail "Unexpected count result from the database."
-if (( from_cards > 0 || from_balances > 0 )); then
-  fail "The sign-in already has $from_cards card(s) and $from_balances balance(s) of its own; switching would hide them. Not changing anything."
+IFS='|' read -r from_cards from_balances from_inquiries <<< "$from_counts"
+IFS='|' read -r to_cards to_balances to_inquiries <<< "$to_counts"
+[[ "$from_cards$from_balances$from_inquiries$to_cards$to_balances$to_inquiries" =~ ^[0-9]+$ ]] || fail "Unexpected count result from the database."
+if (( from_cards > 0 || from_balances > 0 || from_inquiries > 0 )); then
+  fail "The sign-in already has $from_cards card(s), $from_balances balance(s) and $from_inquiries inquiries of its own; switching would hide them. Not changing anything."
 fi
 taken="$(sql "SELECT string_agg(coalesce(email, '(no email)'), ', ') FROM public_mcp_auth.users WHERE owner = :'o';" "o=$target")"
 [[ -z "$taken" ]] || fail "The '$target' portfolio is already used by another sign-in ($taken)."
 
 # 4. Confirm and switch.
-printf '\n  \033[33m%s will see the %s portfolio: %s card(s), %s balance(s).\033[0m\n' \
-  "$user_email" "$target" "$to_cards" "$to_balances"
+printf '\n  \033[33m%s will see the %s portfolio: %s card(s), %s balance(s), %s inquiries.\033[0m\n' \
+  "$user_email" "$target" "$to_cards" "$to_balances" "$to_inquiries"
 echo "  The secret link keeps working; both reach the same data."
 read -r -p "  Link them? [y/N] " answer
 [[ "$answer" =~ ^[Yy] ]] || { echo "  Cancelled; nothing changed."; exit 0; }

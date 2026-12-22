@@ -69,6 +69,15 @@ Every registry (one per secret link, one shared signed-in registry) exposes the 
 | TOOL-051 | `get_point_balances` MUST return the owner's recorded totals with their dates. | `test_balances.py` |
 | TOOL-052 | `set_point_balance(program_code, balance, as_of=today)` MUST replace (not add to) one program's total, lowercasing and trimming the code. Backend validation errors (unknown program, older than the stored date) pass through. | `test_balances.py` |
 
+## Hard inquiries
+
+| ID | Requirement | Verified by |
+|---|---|---|
+| TOOL-055 | `get_inquiries` MUST return the owner's saved inquiries with counts per bureau; a bureau with nothing saved is null, not zero. | `test_inquiries.py` |
+| TOOL-056 | `record_inquiries(bureau, text)` MUST require the bureau, refuse text over 20,000 characters, and hold at most 300 inquiries per owner (`MAX_INQUIRIES_PER_OWNER`). It only adds; the backend skips ones already saved. | `test_inquiries.py` |
+| TOOL-057 | `delete_inquiry` MUST require a positive ID and fail with "Inquiry N is not in this portfolio." when nothing was deleted, including another owner's inquiry. | `test_inquiries.py` |
+| TOOL-058 | Application rules, next-card, and roadmap tools MUST pass the owner's saved inquiries to the backend. If they can't be read, the tools MUST still answer and say so in `inquiries_note`. | `test_inquiries.py` |
+
 ## Planning tools
 
 Wrap backend `insights` functions with the owner from the connection. All `READ_ONLY`.

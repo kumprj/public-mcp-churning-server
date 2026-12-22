@@ -19,6 +19,8 @@ WRITE_TOOLS = frozenset(
         "update_portfolio_card",
         "delete_portfolio_card",
         "set_point_balance",
+        "record_inquiries",
+        "delete_inquiry",
         "set_digest_subscription",
         "report_outdated",
     }

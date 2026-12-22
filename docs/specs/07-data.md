@@ -37,7 +37,7 @@ Current migrations: `001_oauth`, `002_disabled_users`, `003_digest_subscriptions
 | ID | Requirement | Verified by |
 |---|---|---|
 | DATA-020 | The server MUST connect as `public_mcp`: login, no superuser/createdb/createrole/replication/bypassrls, connection limit 20, `statement_timeout` 15 s, idle-in-transaction timeout 30 s, lock timeout 5 s. | `test_backend_contract.py`, script self-check |
-| DATA-021 | Grants: SELECT on backend `public` tables except `PERSONAL_TABLES` (transactions, transaction_imports, inquiries, digest_sent, pipeline_jobs, schema_migrations, search_misses, assessment_batches, assessment_failures); INSERT/UPDATE on `cards`, `point_balances`; DELETE on `cards`; INSERT-only on `search_misses` and `content_reports`; ownership of `public_mcp_auth`. | `test_backend_contract.py` |
+| DATA-021 | Grants: SELECT on backend `public` tables except `PERSONAL_TABLES` (transactions, transaction_imports, credit_reports, credit_report_accounts, digest_sent, pipeline_jobs, schema_migrations, search_misses, assessment_batches, assessment_failures); INSERT/UPDATE on `cards`, `point_balances`; DELETE on `cards`; INSERT/DELETE on `inquiries`; INSERT-only on `search_misses` and `content_reports`; ownership of `public_mcp_auth`. | `test_backend_contract.py` |
 | DATA-022 | The script MUST be idempotent, pass values to SQL only as psql variables, and with `--rotate` issue a new 32-byte URL-safe password and update `.env`. | Review |
 | DATA-023 | A new backend research table MUST be followed by re-running the script; a new personal table MUST be added to `PERSONAL_TABLES`. | Review |
 
