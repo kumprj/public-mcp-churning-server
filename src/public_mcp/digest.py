@@ -198,7 +198,8 @@ def collect_pool(conn: psycopg.Connection, hours: int = WINDOW_HOURS, today: dat
             FROM recent r
             LEFT JOIN thread_chatter t ON t.thread_id = r.id
             LEFT JOIN reply_chatter p ON p.parent_id = r.id
-            LEFT JOIN document_assessments da ON da.document_id = r.id
+            LEFT JOIN document_assessments da
+                ON da.document_id = r.id AND da.content_hash = r.content_hash
             WHERE r.kind = ANY(%(kinds)s) AND lower(r.channel) <> ALL(%(noisy)s)
               AND (%(channel)s::text IS NULL OR lower(r.channel) = %(channel)s)
               AND NOT (r.kind = 'post' AND r.title ~* %(any_megathread)s)
