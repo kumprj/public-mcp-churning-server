@@ -91,6 +91,11 @@ own schedule.
 
 ## Conventions
 
+- **Do all work in a git worktree** under `.worktrees/` (e.g.
+  `git worktree add .worktrees/<branch> -b <branch> origin/main`) so concurrent sessions share the repo cleanly.
+  Keep `.worktrees/churning-mcp` intact (it is the symlink the editable backend path relies on; never name a worktree
+  `churning-mcp`). Stage files by name (never `git add -A`); commit or push only when asked.
+
 - **Comments say why, not what.** Keep comments that record a reason the code can't show (a security boundary,
   an RFC, a client quirk, a capacity budget); delete ones that restate the code. Docstrings on tool functions are
   user-facing (see Recipes), not developer notes.
