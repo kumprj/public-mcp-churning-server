@@ -1,17 +1,17 @@
 # Graph Report - public-mcp-churning-server  (2026-12-23)
 
 ## Corpus Check
-- 55 files · ~50,182 words
+- 55 files · ~50,194 words
 - Verdict: corpus is large enough that graph structure adds value.
 - Unclassified: 4 file(s) not represented in the graph (top: (none) 2, .example 1, .lock 1)
 
 ## Summary
-- 1261 nodes · 2091 edges · 79 communities (55 shown, 24 thin omitted)
+- 1261 nodes · 2089 edges · 79 communities (55 shown, 24 thin omitted)
 - Extraction: 90% EXTRACTED · 10% INFERRED · 0% AMBIGUOUS · INFERRED: 203 edges (avg confidence: 0.9)
 - Token cost: 0 input · 0 output
 
 ## Graph Freshness
-- Built from commit: `70763eb2`
+- Built from commit: `bcc7028c`
 - Run `git rev-parse HEAD` and compare to check if the graph is stale.
 - Run `graphify update .` after code changes (no API cost).
 
@@ -117,8 +117,8 @@
   README.md → src/public_mcp/server.py
 - `Planning tools` --references--> `find_transfer_routes()`  [INFERRED]
   docs/specs/04-tools.md → src/public_mcp/server.py
-- `Layout` --references--> `assistant_instructions()`  [INFERRED]
-  AGENTS.md → src/public_mcp/server.py
+- `Entry points` --references--> `main()`  [INFERRED]
+  docs/specs/01-system-overview.md → src/public_mcp/digest.py
 
 ## Import Cycles
 - None detected.
@@ -347,14 +347,14 @@ Nodes (6): Version, Properties, Type, AssumeRolePolicyDocument, ManagedPolicyArn
 
 ## Knowledge Gaps
 - **1 isolated node(s):** `public-mcp`
-  These have ≤1 connection - possible missing edges or undocumented components. (Counts symbols only; 560 node(s) total have ≤1 connection when file, concept and rationale nodes are included.)
+  These have ≤1 connection - possible missing edges or undocumented components. (Counts symbols only; 562 node(s) total have ≤1 connection when file, concept and rationale nodes are included.)
 - **24 thin communities (<3 nodes) omitted from report** — run `graphify query` to explore isolated nodes.
 
 ## Suggested Questions
 _Questions this graph is uniquely positioned to answer:_
 
 - **Why does `CognitoOAuthProvider` connect `CognitoOAuthProvider` to `create_app`, `.register_client`, `auth.py`, `_oauth_server`, `03 OAuth sign-in`, `._client_from_document`, `.handle_callback`?**
-  _High betweenness centrality (0.041) - this node is a cross-community bridge._
+  _High betweenness centrality (0.050) - this node is a cross-community bridge._
 - **Are the 4 inferred relationships involving `create_app()` (e.g. with `Layout` and `health_check()`) actually correct?**
   _`create_app()` has 4 INFERRED edges - model-reasoned connections that need verification._
 - **What connects `public-mcp` to the rest of the system?**
@@ -362,7 +362,7 @@ _Questions this graph is uniquely positioned to answer:_
 - **Should `digest.py` be split into smaller, more focused modules?**
   _Cohesion score 0.05894736842105263 - nodes in this community are weakly interconnected._
 - **Why does `create_app()` connect `create_app` to `digest.py`, `_cards_backend`, `CognitoOAuthProvider`, `PostgresAuthStore`, `public_mcp/server.py`, `auth.py`, `pooled_connection`, `_build_server`, `_oauth_server`, `test_every_public_tool_sanitizes_database_errors`, `db_pool.py`, `test_ready_reports_database_state_and_caches_the_check`?**
-  _High betweenness centrality (0.036) - this node is a cross-community bridge._
+  _High betweenness centrality (0.048) - this node is a cross-community bridge._
 - **Are the 3 inferred relationships involving `_build_server()` (e.g. with `Invariants` and `Recipes`) actually correct?**
   _`_build_server()` has 3 INFERRED edges - model-reasoned connections that need verification._
 - **Should `Parameters` be split into smaller, more focused modules?**
