@@ -660,7 +660,12 @@ def test_collect_pool_uses_document_assessments_and_promotional_offers():
     assert pool.promo_offers == []
     ranked_queries = [q for q in queries if "LEFT JOIN document_assessments" in q]
     assert ranked_queries
-    assert all("excluded_categories" in q and "(da.category = 'data_point') DESC" in q for q in ranked_queries)
+    assert all(
+        "da.content_hash = r.content_hash" in q
+        and "excluded_categories" in q
+        and "(da.category = 'data_point') DESC" in q
+        for q in ranked_queries
+    )
     assert any("FROM promotional_offers" in q for q in queries)
 
 
