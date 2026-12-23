@@ -38,6 +38,7 @@ only as psql variables (`_db.sh` `sql`).
 | OPS-024 | Merging a change to `site/` MUST publish it to `gh-pages`. | `pages.yml` |
 | OPS-025 | `graphify-out/` MUST be regenerated on `main` after each merge and MUST NOT be changed in PRs. | `graphify-sync.yml`, `graphify-out-guard.yml` |
 | OPS-026 | Server code and migrations are NOT deployed by CI; the PR's `## After merge` checklist says whether the host needs `git pull`, `uv sync`, migrate, and restart. | PR template |
+| OPS-027 | All work MUST be done in a git worktree under `.worktrees/` (not named `churning-mcp`, which is the backend symlink); see `AGENTS.md`. | Review |
 
 ## Alerting
 
