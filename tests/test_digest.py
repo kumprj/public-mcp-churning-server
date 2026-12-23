@@ -662,10 +662,13 @@ def test_collect_pool_uses_document_assessments_and_promotional_offers():
     assert ranked_queries
     assert all(
         "da.content_hash = r.content_hash" in q
+        and "coalesce(source_type, 'reddit') = 'reddit'" in q
         and "excluded_categories" in q
         and "(da.category = 'data_point') DESC" in q
         for q in ranked_queries
     )
+    count_queries = [q for q in queries if q.startswith("SELECT count(*) AS n FROM documents")]
+    assert count_queries and all("coalesce(source_type, 'reddit') = 'reddit'" in q for q in count_queries)
     assert any("FROM promotional_offers" in q for q in queries)
 
 
