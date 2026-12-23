@@ -186,6 +186,7 @@ def collect_pool(conn: psycopg.Connection, hours: int = WINDOW_HOURS, today: dat
             """
             WITH recent AS (
                 SELECT * FROM documents WHERE kind IN ('post', 'comment')
+                AND coalesce(source_type, 'reddit') = 'reddit'
                 AND created_at >= now() - make_interval(hours => %(hours)s)
             ), thread_chatter AS (
                 SELECT thread_id, count(*) AS n FROM recent WHERE kind = 'comment' GROUP BY thread_id
@@ -263,6 +264,7 @@ def collect_pool(conn: psycopg.Connection, hours: int = WINDOW_HOURS, today: dat
     ).fetchall()
     new_reddit = conn.execute(
         "SELECT count(*) AS n FROM documents WHERE kind IN ('post', 'comment') "
+        "AND coalesce(source_type, 'reddit') = 'reddit' "
         "AND created_at >= now() - make_interval(hours => %s)",
         (hours,),
     ).fetchone()["n"]
