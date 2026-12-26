@@ -33,6 +33,7 @@ installed editable via `[tool.uv.sources]` as the optional `backend` extra. Its 
 | `site/` | Static connection page, deployed to GitHub Pages on merge. |
 | `tests/conftest.py` | Autouse fixtures that stub the backend and DB; unit tests never touch real data. |
 | `graphify-out/` | Generated knowledge graph, committed by CI after each merge. Read it for orientation; never edit it by hand. |
+| `scripts/graph_session.py` | Session-start hook for Claude Code, Codex and Antigravity: fetches `main` in the background and says when the checkout, and so its graph, is behind. |
 | `server.py`, `src/public_mcp/__main__.py` | Compatibility launchers; prefer `uv run public-mcp`. |
 
 ## Commands

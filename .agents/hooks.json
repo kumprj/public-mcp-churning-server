@@ -1,0 +1,11 @@
+{
+  "graph-freshness": {
+    "SessionStart": [
+      {
+        "type": "command",
+        "command": "python3 ../scripts/graph_session.py antigravity",
+        "timeout": 20
+      }
+    ]
+  }
+}
